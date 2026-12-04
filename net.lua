@@ -12,6 +12,41 @@ Camera = Workspace.CurrentCamera
 SelectedFont = Enum.Font.Ubuntu
 MenuFontId = "Ubuntu"
 
+AnxiumVersionUrl = "https://raw.githubusercontent.com/AnxiumClient/boykisser/refs/heads/main/actualver.txt"
+AnxiumActualVersion = nil
+
+function AnxiumFetchActualVersion()
+    local function once()
+        local body = nil
+        pcall(function()
+            body = game:HttpGet(AnxiumVersionUrl)
+        end)
+        if type(body) ~= "string" or body == "" then
+            pcall(function()
+                local req = (syn and syn.request) or http_request or request
+                if type(req) == "function" then
+                    local r = req({ Url = AnxiumVersionUrl, Method = "GET" })
+                    if r and r.Body then body = r.Body end
+                end
+            end)
+        end
+        if type(body) ~= "string" then return nil end
+        local ver = tostring(body):gsub("^%s+", ""):gsub("%s+$", "")
+        ver = ver:match("^([^\r\n]+)") or ver
+        if ver == "" then return nil end
+        return ver
+    end
+    for _ = 1, 3 do
+        local v = once()
+        if v then return v end
+        pcall(task.wait, 0.15)
+    end
+    return nil
+end
+
+pcall(function()
+    AnxiumActualVersion = AnxiumFetchActualVersion()
+end)
 AnxiumFS = {
     Root = "AnxiumHub",
     Configs = "AnxiumHub/configs",
@@ -56,6 +91,7 @@ EspNameFontSize = 15
 EspNameFontReady = false
 LogoFontFace = nil
 LogoFontReady = false
+LogoHubLabel = nil
 
 function LoadEspNameFont()
     if EspNameFontReady and EspNameFontFace then return EspNameFontFace end
@@ -112,23 +148,29 @@ function LoadEspNameFont()
     return EspNameFontFace
 end
 
-function LoadLogoFont()
-    if LogoFontReady and LogoFontFace then return LogoFontFace end
+function LoadLogoFont(force)
+    if not force and LogoFontReady and LogoFontFace then return LogoFontFace end
     local okFace = false
     pcall(function()
+        pcall(AnxiumFS_Ensure)
         local folder = AnxiumFS.Fonts
-        local fileName = "BloodclawPersonalUseOnlyReg-6RmgM.ttf"
+        local fileName = "AnxiumHub.ttf"
         local path = folder .. "/" .. fileName
-        local url = "https://raw.githubusercontent.com/AnxiumClient/lua/main/BloodclawPersonalUseOnlyReg-6RmgM.ttf"
-        if typeof(makefolder) == "function" then
-            pcall(AnxiumFS_Ensure)
-        end
+        local url = "https://raw.githubusercontent.com/AnxiumClient/boykisser/main/AnxiumHub.ttf"
         local bytes = nil
         if typeof(isfile) == "function" and typeof(readfile) == "function" and isfile(path) then
-            bytes = readfile(path)
+            local okR, data = pcall(readfile, path)
+            if okR and data and #data > 100 then bytes = data end
         end
-        if (not bytes or bytes == "") and typeof(game.HttpGet) == "function" then
-            local ok, data = pcall(function() return game:HttpGet(url) end)
+        if (not bytes or bytes == "") then
+            local ok, data = false, nil
+            if typeof(game.HttpGet) == "function" then
+                ok, data = pcall(function() return game:HttpGet(url) end)
+            end
+            if (not ok or not data or #data < 100) and typeof(request) == "function" then
+                local r = request({ Url = url, Method = "GET" })
+                if r and r.Body and #r.Body > 100 then ok, data = true, r.Body end
+            end
             if ok and data and #data > 100 then
                 bytes = data
                 if typeof(writefile) == "function" then
@@ -136,25 +178,44 @@ function LoadLogoFont()
                 end
             end
         end
-        if bytes and #bytes > 100 and typeof(getcustomasset) == "function" then
-            if typeof(writefile) == "function" and not (typeof(isfile) == "function" and isfile(path)) then
-                pcall(writefile, path, bytes)
-            end
-            local asset = getcustomasset(path)
-            local metaPath = folder .. "/Bloodclaw.font"
-            local meta = HttpService:JSONEncode({
-                name = "Bloodclaw",
-                faces = {{
-                    name = "Regular",
-                    weight = 400,
-                    style = "normal",
-                    assetId = asset,
-                }},
-            })
-            if typeof(writefile) == "function" then
-                pcall(writefile, metaPath, meta)
-            end
-            local face = Font.new(getcustomasset(metaPath), Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+        if not bytes or #bytes < 100 or typeof(getcustomasset) ~= "function" then
+            return
+        end
+        if typeof(writefile) == "function" then
+            pcall(writefile, path, bytes)
+        end
+        local asset = nil
+        local okA, a1 = pcall(getcustomasset, path)
+        if okA and a1 and a1 ~= "" then asset = a1 end
+        if not asset then return end
+        local metaPath = folder .. "/AnxiumHub.font"
+        local meta = HttpService:JSONEncode({
+            name = "AnxiumHub",
+            faces = {{
+                name = "Regular",
+                weight = 400,
+                style = "normal",
+                assetId = asset,
+            }},
+        })
+        if typeof(writefile) == "function" then
+            pcall(writefile, metaPath, meta)
+        end
+        local face = nil
+        local okM, metaAsset = pcall(getcustomasset, metaPath)
+        if okM and metaAsset and metaAsset ~= "" then
+            local okF, f = pcall(function()
+                return Font.new(metaAsset, Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+            end)
+            if okF and f then face = f end
+        end
+        if not face then
+            local okF2, f2 = pcall(function()
+                return Font.new(asset, Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+            end)
+            if okF2 and f2 then face = f2 end
+        end
+        if face then
             LogoFontFace = face
             LogoFontReady = true
             okFace = true
@@ -170,11 +231,10 @@ end
 function ApplyLogoFont()
     pcall(function()
         if not LogoLabel then return end
-        local face = LoadLogoFont()
-        if face then
-            LogoLabel.FontFace = face
-        else
-            LogoLabel.Font = Enum.Font.GothamBlack
+        local face = LoadLogoFont(true)
+        LogoLabel.FontFace = face
+        if LogoHubLabel then
+            LogoHubLabel.FontFace = face
         end
     end)
 end
@@ -182,7 +242,7 @@ end
 function ApplyFontToInstance(obj, textSize)
     if not obj then return end
     pcall(function()
-        obj.Font = SelectedFont or Enum.Font.Ubuntu
+        obj.Font = SelectedFont
         if textSize then obj.TextSize = textSize end
     end)
 end
@@ -191,15 +251,51 @@ function ApplyEspNameFontToLabel(lbl, preferSize)
     if not lbl then return end
     pcall(function()
         local size = preferSize or lbl.TextSize or 15
-        local face = LoadEspNameFont()
-        if face then
-            lbl.FontFace = face
-        else
-            lbl.Font = Enum.Font.Code
-        end
+        lbl.FontFace = Font.fromName("Consolas", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
         lbl.TextSize = size
         lbl.TextStrokeTransparency = 0.2
         lbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+        lbl.TextTransparency = 0
+        lbl.Visible = true
+    end)
+end
+
+function ApplySliderValueFont(lbl, preferSize)
+    if not lbl then return end
+    pcall(function()
+        local size = preferSize or 12
+        lbl.TextSize = size
+        lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+        lbl.TextTransparency = 0
+        lbl.TextStrokeTransparency = 0.25
+        lbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+        lbl.Visible = true
+        pcall(function()
+            lbl:SetAttribute("AnxiumLockFont", true)
+        end)
+        local face = LoadEspNameFont()
+        lbl.FontFace = face
+    end)
+end
+
+function RefreshAllSliderValueFonts()
+    Cache.SliderValueLabels = Cache.SliderValueLabels or {}
+    for i = #Cache.SliderValueLabels, 1, -1 do
+        local lbl = Cache.SliderValueLabels[i]
+        if not lbl or not lbl.Parent then
+            table.remove(Cache.SliderValueLabels, i)
+        else
+            pcall(ApplySliderValueFont, lbl, 12)
+        end
+    end
+    pcall(function()
+        local root = ScreenGui
+        if not root then return end
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Name == "SliderValue" then
+                ApplySliderValueFont(d, 12)
+            end
+        end
     end)
 end
 
@@ -249,12 +345,80 @@ function EspTextOutline_Refresh()
     end
 end
 
+function EspShadow_Create(mainLbl, sg)
+    if not mainLbl or not sg then return nil end
+    local sh = Instance.new("TextLabel")
+    sh.Name = tostring(mainLbl.Name or "Esp") .. "_Shadow"
+    sh.BackgroundTransparency = 1
+    sh.BorderSizePixel = 0
+    sh.TextColor3 = Color3.fromRGB(0, 0, 0)
+    sh.TextTransparency = 0.4
+    sh.TextStrokeTransparency = 1
+    sh.Text = ""
+    sh.Visible = false
+    sh.ZIndex = 1
+    pcall(function()
+        mainLbl.ZIndex = math.max(mainLbl.ZIndex or 1, 2)
+    end)
+    sh.Parent = sg
+    return sh
+end
+
+function EspShadow_Sync(main, shadow)
+    if not shadow then return end
+    if not main or not main.Parent then
+        shadow.Visible = false
+        return
+    end
+    if not Config or Config.EspShadowEnabled ~= true or main.Visible ~= true then
+        shadow.Visible = false
+        return
+    end
+    pcall(function()
+        shadow.Text = main.Text
+        shadow.Size = main.Size
+        shadow.TextSize = main.TextSize
+        shadow.Font = main.Font
+        if main.FontFace then
+            shadow.FontFace = main.FontFace
+        end
+        shadow.TextXAlignment = main.TextXAlignment
+        shadow.TextYAlignment = main.TextYAlignment
+        shadow.AnchorPoint = main.AnchorPoint
+        local ox = main.Position.X.Offset
+        local oy = main.Position.Y.Offset
+        shadow.Position = UDim2.fromOffset(ox + 1, oy + 1)
+        shadow.TextColor3 = Color3.fromRGB(0, 0, 0)
+        shadow.TextTransparency = 0.4
+        shadow.TextStrokeTransparency = 1
+        shadow.BackgroundTransparency = 1
+        shadow.Visible = true
+    end)
+end
+
+function EspShadow_SyncData(data)
+    if not data then return end
+    EspShadow_Sync(data.label, data.labelShadow)
+    EspShadow_Sync(data.distLabel, data.distShadow)
+    EspShadow_Sync(data.weaponLabel, data.weaponShadow)
+end
+
+function EspShadow_RefreshAll()
+    for _, data in pairs(Cache.EspNameBills or {}) do
+        pcall(EspShadow_SyncData, data)
+    end
+end
+
 function ResolveEnumFont(id)
     return Enum.Font.Ubuntu
 end
 
 function GetDrawingFontIndex()
     return 2
+end
+
+function GetEspDrawingFontIndex()
+    return 3
 end
 
 function ApplyMenuFont(fontId)
@@ -271,7 +435,10 @@ function ApplyMenuFont(fontId)
                 pcall(function()
                     if d:GetAttribute("AnxiumFontPreview") then skip = true end
                     if d:GetAttribute("AnxiumLockFont") then skip = true end
-                    if d == LogoLabel then skip = true end
+                    if d == LogoLabel or d == LogoHubLabel then skip = true end
+                    if d.Name == "SliderValue" then skip = true end
+                    if d.Name == "GroupTitle" then skip = true end
+                    if d.Name == "VersionTag" or d == VersionTag then skip = true end
                     if d.Name and (string.find(d.Name, "Dist_", 1, true) or string.find(d.Name, "Name_", 1, true)) then
                         skip = true
                     end
@@ -291,6 +458,20 @@ function ApplyMenuFont(fontId)
     end)
     pcall(RefreshAllEspNameFonts)
     pcall(ApplyLogoFont)
+    pcall(function()
+        if RefreshAllSliderValueFonts then RefreshAllSliderValueFonts() end
+    end)
+    pcall(function()
+        for _, lbl in ipairs(Cache.SectionLabels or {}) do
+            if lbl and lbl.Parent then
+                lbl.Font = SelectedFont
+                lbl.BackgroundColor3 = (Theme and Theme.Bg) or Color3.fromRGB(14, 14, 16)
+                lbl.BackgroundTransparency = 0
+                lbl.TextStrokeTransparency = 1
+                lbl.TextSize = 12
+            end
+        end
+    end)
 end
 
 local fenv = getfenv()
@@ -317,10 +498,8 @@ Config = {
     PluginScripts = {},
     EspEnabled = false,
     BoxEspEnabled = false,
-    BoxFillGradientEnabled = false,
-    BoxFillRotation = false,
-    BoxFillRotationSpeed = 2,
-    BoxOutlineGradient = false,
+    BoxFillEnabled = false,
+    BoxFillTransparency = 0.55,
     EspBoxStyle = "Full", 
     Color_HealthbarTop = Color3.fromRGB(0, 255, 0),
     Color_HealthbarBottom = Color3.fromRGB(180, 140, 255),
@@ -333,6 +512,7 @@ Config = {
     NameEspEnabled = false,
     EspTextOutlineEnabled = false,
     Color_EspTextOutline = Color3.fromRGB(0, 0, 0),
+    EspShadowEnabled = false,
     IconEspEnabled = false,
     IconEspCorner = 4,
     NameEspFillEnabled = false,
@@ -430,6 +610,7 @@ Config = {
     MenuSoundPack = 1,
     WatermarkPosition = "Center",
     HideWatermarkEnabled = false,
+    MenuBlurEnabled = false,
     NotifyEnabled = true,
     WatermarkCustomPos = false,
     WatermarkPosXScale = 0.5,
@@ -509,6 +690,7 @@ Config = {
     FovDynamicEnabled = false,
     FovDynamicExpand = 40,
     TargetHudEnabled = false,
+    TargetHudFollow = false,
     TargetLineEnabled = false,
     TargetLineVisibleCheck = false,
     TargetLineTransparency = 0.15,
@@ -668,6 +850,10 @@ Config = {
     AntiAimRandomYawEnabled = false,
     AntiAimRandomPitchMs = 120,
     AntiAimRandomYawMs = 120,
+    AntiAimRandomPitchMin = -75,
+    AntiAimRandomPitchMax = 75,
+    AntiAimRandomYawMin = -45,
+    AntiAimRandomYawMax = 45,
 
     ForceFieldEnabled = false, 
     ForceFieldRainbow = false,
@@ -681,6 +867,12 @@ Config = {
     HitLogsEnabled = false,
     Color_KillLog = Color3.fromRGB(180, 140, 255),
     Color_HitLog = Color3.fromRGB(180, 140, 255),
+    HitmarkerEnabled = false,
+    Color_Hitmarker = Color3.fromRGB(255, 255, 255),
+    HitmarkerSize = 7,
+    HitmarkerGap = 3,
+    HitmarkerThickness = 1.4,
+    HitmarkerDuration = 0.22,
     KillFlashDuration = 0.85,
     Color_KillFlash = Color3.fromRGB(255, 255, 255),
     KillLightningEnabled = false,
@@ -914,10 +1106,14 @@ end
 
 function AnxiumUpdateBrandLogo()
     if not LogoLabel then return end
-    local hex = AnxiumColorToHex(Theme.Accent)
-    LogoLabel.RichText = true
-    LogoLabel.Text = "ANXIUM<font color=\"" .. hex .. "\">HUB</font>"
+    LogoLabel.RichText = false
+    LogoLabel.Text = "ANXIUM"
     LogoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    if LogoHubLabel then
+        LogoHubLabel.RichText = false
+        LogoHubLabel.Text = "HUB"
+        LogoHubLabel.TextColor3 = Theme.Accent or Color3.fromRGB(180, 140, 255)
+    end
     pcall(ApplyLogoFont)
 end
 
@@ -1009,24 +1205,26 @@ function Anxium_ApplyListSize(prefix, frame)
     frame.Size = UDim2.fromOffset(w, h)
 end
 
-function AnxiumMakeResizeHandle(frame, prefix)
+function AnxiumMakeResizeHandle(frame, prefix, hidden)
     if not frame then return end
     local old = frame:FindFirstChild("AnxiumResizeHandle")
     if old then old:Destroy() end
     local handle = Instance.new("TextButton")
     handle.Name = "AnxiumResizeHandle"
-    handle.Size = UDim2.fromOffset(16, 16)
-    handle.Position = UDim2.new(1, -16, 1, -16)
+    handle.Size = UDim2.fromOffset(18, 18)
+    handle.Position = UDim2.new(1, -18, 1, -18)
     handle.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
-    handle.BackgroundTransparency = 0.35
+    handle.BackgroundTransparency = hidden and 1 or 0.35
     handle.BorderSizePixel = 0
     handle.Text = ""
     handle.AutoButtonColor = false
     handle.ZIndex = (frame.ZIndex or 1) + 20
     handle.Parent = frame
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 3)
-    c.Parent = handle
+    if not hidden then
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 3)
+        c.Parent = handle
+    end
     local dragging = false
     local start = Vector2.zero
     local startSize = Vector2.zero
@@ -1208,6 +1406,27 @@ function AnxiumAttachMenuStyleBorder(frame)
     ist.Parent = inner
 
     return outer
+end
+
+function AnxiumAttachListAccentBar(frame)
+    if not frame then return nil end
+    pcall(function()
+        local old = frame:FindFirstChild("ListAccentBar")
+        if old then old:Destroy() end
+    end)
+    local bar = Instance.new("Frame")
+    bar.Name = "ListAccentBar"
+    bar.AnchorPoint = Vector2.new(0, 0)
+    bar.Position = UDim2.fromOffset(0, 0)
+    bar.Size = UDim2.new(1, 0, 0, 2)
+    bar.BackgroundColor3 = (Theme and Theme.Accent) or Color3.fromRGB(160, 120, 255)
+    bar.BorderSizePixel = 0
+    bar.ZIndex = (frame.ZIndex or 1) + 25
+    bar.Parent = frame
+    pcall(function()
+        if TrackThemeAccent then TrackThemeAccent(bar, "BackgroundColor3") end
+    end)
+    return bar
 end
 
 function AnxiumHudStrokes_UpdateTheme()
@@ -1596,6 +1815,7 @@ ActiveListFrame.Visible = Config.ActiveListEnabled == true
 ActiveListFrame.Parent = ScreenGui
 do
     AnxiumAttachMenuStyleBorder(ActiveListFrame)
+    AnxiumAttachListAccentBar(ActiveListFrame)
 end
 
 ActiveHeader = Instance.new("Frame")
@@ -1651,17 +1871,18 @@ end
 MakeDraggable(ActiveListFrame, ActiveHeader, function(fr) Anxium_SaveFramePos("ActiveList", fr) end)
 Anxium_ApplyFramePos("ActiveList", ActiveListFrame, UDim2.new(0, 16, 0.38, -100))
 pcall(Anxium_ApplyListSize, "ActiveList", ActiveListFrame)
-pcall(AnxiumMakeResizeHandle, ActiveListFrame, "ActiveList")
+pcall(AnxiumMakeResizeHandle, ActiveListFrame, "ActiveList", true)
 
 FeatureNamesMapping = {
     BoxEspEnabled = "2D Box ESP",
-    BoxFillGradientEnabled = "Box Fill Gradient",
+    BoxFillEnabled = "Box Fill",
     HealthbarEspEnabled = "Healthbar ESP",
     ChamsEnabled = "Chams",
     ChamsOutlineEnabled = "Chams Outline",
     ChamsVisCheckEnabled = "Enable Vis Colors",
     FovVisColorsEnabled = "FOV Vis Colors",
     NameEspEnabled = "Name ESP",
+    EspShadowEnabled = "Shadow",
     IconEspEnabled = "Icon ESP",
     DistanceEspEnabled = "Distance ESP",
     WeaponEspEnabled = "Weapon ESP",
@@ -1708,6 +1929,7 @@ FeatureNamesMapping = {
     SilentTargetPriority = "Silent Priority",
     ShowFovEnabled = "Show FOV",
     TargetHudEnabled = "Target HUD",
+    TargetHudFollow = "Target Follow",
     TargetLineEnabled = "Target Line",
     TargetLineVisibleCheck = "TL Visible Check",
     DarkModeEnabled = "Dark Mode",
@@ -1747,6 +1969,7 @@ FeatureNamesMapping = {
     KillFlashEnabled = "Kill Flash",
     KillLogsEnabled = "Kill Logs",
     HitLogsEnabled = "Hit Logs",
+    HitmarkerEnabled = "Hitmarker",
     KillLightningEnabled = "Kill Lightning",
     SpinCrosshairEnabled = "Spin Crosshair",
     SpinCrosshairDynamicEnabled = "Spin Dynamic",
@@ -1769,6 +1992,7 @@ FeatureNamesMapping = {
     ActiveListEnabled = "Active Modules HUD",
     BindListEnabled = "Binds HUD",
     HideWatermarkEnabled = "Hide Watermark",
+    MenuBlurEnabled = "Blur",
     NotifyEnabled = "Notify",
     FakeFpsEnabled = "Fake FPS",
 }
@@ -1779,18 +2003,37 @@ function ApplyHudPanelTransparency()
         amount = math.clamp(tonumber(amount) or 0.05, 0, 0.95)
         frame.BackgroundTransparency = amount
         if header then
-            header.BackgroundTransparency = math.clamp(amount * 0.85, 0, 0.9)
+            header.BackgroundTransparency = amount
+            for _, hch in ipairs(header:GetChildren()) do
+                if hch:IsA("TextLabel") then
+                    hch.TextTransparency = amount
+                elseif hch:IsA("ImageLabel") then
+                    hch.ImageTransparency = amount
+                end
+            end
         end
         if container then
-            container.BackgroundTransparency = math.clamp(0.15 + amount * 0.7, 0.15, 0.95)
+            container.BackgroundTransparency = amount
             pcall(function()
                 if container:IsA("ScrollingFrame") then
                     container.ScrollBarThickness = 0
                     container.ScrollBarImageTransparency = 1
                 end
             end)
+            for _, row in ipairs(container:GetChildren()) do
+                if row:IsA("TextLabel") or row:IsA("TextButton") then
+                    row.TextTransparency = amount
+                elseif row:IsA("Frame") then
+                    for _, d in ipairs(row:GetDescendants()) do
+                        if d:IsA("TextLabel") or d:IsA("TextButton") then
+                            d.TextTransparency = amount
+                        elseif d:IsA("ImageLabel") then
+                            d.ImageTransparency = amount
+                        end
+                    end
+                end
+            end
         end
-        local borderT = math.clamp(amount * 0.25, 0, 0.5)
         pcall(function()
             frame.BorderSizePixel = 2
             frame.BorderColor3 = Color3.fromRGB(0, 0, 0)
@@ -1798,18 +2041,21 @@ function ApplyHudPanelTransparency()
         for _, ch in ipairs(frame:GetChildren()) do
             local n = tostring(ch.Name)
             if ch:IsA("UIStroke") and (n == "AnxiumHudStroke" or n == "MenuStroke") then
-                ch.Transparency = borderT
+                ch.Transparency = amount
                 ch.Color = Color3.fromRGB(68, 68, 68)
             elseif ch:IsA("Frame") and n:find("HudBorderGap", 1, true) == 1 then
-                ch.BackgroundTransparency = borderT
+                ch.BackgroundTransparency = amount
             elseif ch:IsA("Frame") and n == "HudInnerOutline" then
+                ch.BackgroundTransparency = 1
                 ch.BorderSizePixel = 2
                 ch.BorderColor3 = Color3.fromRGB(68, 68, 68)
                 local ist = ch:FindFirstChild("HudInnerStroke")
                 if ist and ist:IsA("UIStroke") then
-                    ist.Transparency = borderT
+                    ist.Transparency = amount
                     ist.Color = Color3.fromRGB(0, 0, 0)
                 end
+            elseif ch:IsA("Frame") and n == "ListAccentBar" then
+                ch.BackgroundTransparency = amount
             end
         end
     end
@@ -1940,7 +2186,7 @@ function ForceDisableFeature(featureKey)
                     end
                 end
             end
-        elseif featureKey == "BoxEspEnabled" or featureKey == "BoxFillGradientEnabled" then
+        elseif featureKey == "BoxEspEnabled" or featureKey == "BoxFillEnabled" then
             for _, boxData in pairs(Cache.Boxes or {}) do
                 if boxData then
                     if boxData.Outline then boxData.Outline.Visible = false end
@@ -2110,6 +2356,7 @@ BindListFrame.Visible = Config.BindListEnabled == true
 BindListFrame.Parent = ScreenGui
 do
     AnxiumAttachMenuStyleBorder(BindListFrame)
+    AnxiumAttachListAccentBar(BindListFrame)
 end
 
 BindHeader = Instance.new("Frame")
@@ -2177,7 +2424,7 @@ pcall(ApplyHudPanelTransparency)
 MakeDraggable(BindListFrame, BindHeader, function(fr) Anxium_SaveFramePos("BindList", fr) end)
 Anxium_ApplyFramePos("BindList", BindListFrame, UDim2.new(0, 16, 0.38, 80))
 pcall(Anxium_ApplyListSize, "BindList", BindListFrame)
-pcall(AnxiumMakeResizeHandle, BindListFrame, "BindList")
+pcall(AnxiumMakeResizeHandle, BindListFrame, "BindList", true)
 
 UpdateBindList = function()
     if not Config.BindListEnabled then
@@ -2472,6 +2719,7 @@ CreateBindRow = function(featureKey, layoutOrder, parentTab)
     KeyLbl.Size = UDim2.new(0, 70, 0, 22)
     KeyLbl.Position = UDim2.new(1, -150, 0.5, -11)
     KeyLbl.BackgroundColor3 = Theme.BgTertiary
+    KeyLbl.BackgroundTransparency = 1
     KeyLbl.BorderSizePixel = 0
     KeyLbl.Text = (Config.Keybinds and Config.Keybinds[featureKey]) and ("[" .. Config.Keybinds[featureKey] .. "]") or "[-]"
     KeyLbl.TextColor3 = Theme.TextDim
@@ -2495,6 +2743,7 @@ CreateBindRow = function(featureKey, layoutOrder, parentTab)
     ClrBtn.Size = UDim2.new(0, 22, 0, 22)
     ClrBtn.Position = UDim2.new(1, -24, 0.5, -11)
     ClrBtn.BackgroundColor3 = Theme.BgTertiary
+    ClrBtn.BackgroundTransparency = 1
     ClrBtn.BorderSizePixel = 0
     ClrBtn.Text = "×"
     ClrBtn.TextColor3 = Theme.Text
@@ -5978,20 +6227,62 @@ TargetHudFrame.Name = "AnxiumTargetHud"
 TargetHudFrame.Size = UDim2.new(0, 240, 0, 78)
 TargetHudFrame.Position = UDim2.new(0.5, 130, 0.5, 40)
 TargetHudFrame.BackgroundColor3 = Theme.Bg
-TargetHudFrame.BackgroundTransparency = 0.12
+TargetHudFrame.BackgroundTransparency = 0
 TargetHudFrame.GroupTransparency = 1
 TargetHudFrame.BorderSizePixel = 0
 TargetHudFrame.Visible = false
 TargetHudFrame.ClipsDescendants = true
 TargetHudFrame.Parent = ScreenGui
 
-TargetHudStroke = Instance.new("UIStroke")
-TargetHudStroke.Color = Config.Color_TargetHud or Color3.fromRGB(180, 140, 255)
-TargetHudStroke.Thickness = 1
-TargetHudStroke.Transparency = 1
-TargetHudStroke.Parent = TargetHudFrame
-
+TargetHudStroke = nil
 TargetHudCorner = nil
+TargetHudAccentBar = nil
+Cache.TargetHudBorderParts = {}
+
+pcall(function()
+    if AnxiumAttachMenuStyleBorder then
+        TargetHudStroke = AnxiumAttachMenuStyleBorder(TargetHudFrame)
+    end
+    local outlineCol = Color3.fromRGB(0, 0, 0)
+    local borderCol = Color3.fromRGB(68, 68, 68)
+    pcall(function()
+        TargetHudFrame.BorderSizePixel = 3
+        TargetHudFrame.BorderColor3 = outlineCol
+    end)
+    Cache.TargetHudBorderParts = {}
+    for _, ch in ipairs(TargetHudFrame:GetChildren()) do
+        if ch:IsA("UIStroke") and (ch.Name == "AnxiumHudStroke" or ch.Name == "MainStroke") then
+            ch.Color = borderCol
+            ch.Thickness = 2
+            ch.Transparency = 1
+            table.insert(Cache.TargetHudBorderParts, { kind = "stroke", obj = ch })
+        elseif ch:IsA("Frame") and ch.Name == "HudInnerOutline" then
+            ch.Position = UDim2.fromOffset(6, 6)
+            ch.Size = UDim2.new(1, -12, 1, -12)
+            ch.BorderSizePixel = 3
+            ch.BorderColor3 = borderCol
+            local ist = ch:FindFirstChild("HudInnerStroke")
+            if ist then
+                ist.Color = outlineCol
+                ist.Thickness = 2
+                ist.Transparency = 1
+                table.insert(Cache.TargetHudBorderParts, { kind = "stroke", obj = ist })
+            end
+        end
+    end
+end)
+
+TargetHudAccentBar = Instance.new("Frame")
+TargetHudAccentBar.Name = "AccentBar"
+TargetHudAccentBar.AnchorPoint = Vector2.new(0, 0)
+TargetHudAccentBar.Position = UDim2.fromOffset(0, 0)
+TargetHudAccentBar.Size = UDim2.new(1, 0, 0, 2)
+TargetHudAccentBar.BackgroundColor3 = (Config and Config.Color_TargetHud) or Color3.fromRGB(180, 140, 255)
+TargetHudAccentBar.BackgroundTransparency = 1
+TargetHudAccentBar.BorderSizePixel = 0
+TargetHudAccentBar.ZIndex = (TargetHudFrame.ZIndex or 1) + 20
+TargetHudAccentBar.Parent = TargetHudFrame
+table.insert(Cache.TargetHudBorderParts, { kind = "bg", obj = TargetHudAccentBar })
 
 MakeDraggable(TargetHudFrame)
 
@@ -6013,9 +6304,9 @@ TargetAvatar.Parent = TargetHudFrame
 AvatarCorner = nil
 
 AvatarStroke = Instance.new("UIStroke")
-AvatarStroke.Color = Config.Color_TargetHud or Color3.fromRGB(180, 140, 255)
+AvatarStroke.Color = Color3.fromRGB(68, 68, 68)
 AvatarStroke.Thickness = 1.5
-AvatarStroke.Transparency = 0.3
+AvatarStroke.Transparency = 0.15
 AvatarStroke.Parent = TargetAvatar
 
 Cache.TargetHudThumbCache = {}
@@ -6114,8 +6405,10 @@ function ApplyTargetHudColor(color)
     color = color or (Config and Config.Color_TargetHud) or Color3.fromRGB(180, 140, 255)
     if Config then Config.Color_TargetHud = color end
     pcall(function()
-        if TargetHudStroke then TargetHudStroke.Color = color end
-        if AvatarStroke then AvatarStroke.Color = color end
+        if AvatarStroke then AvatarStroke.Color = Color3.fromRGB(68, 68, 68) end
+        if TargetHudAccentBar then
+            TargetHudAccentBar.BackgroundColor3 = color
+        end
         if Cache.TargetHealthGrad then
             Cache.TargetHealthGrad.Color = TargetHud_HealthGradFromColor(color)
         end
@@ -6162,12 +6455,19 @@ function ShowTargetHud()
 
     TargetHudFrame.Visible = true
     TargetHudFrame.GroupTransparency = 1
-    TargetHudFrame.BackgroundTransparency = 0.12
-
-    
-    
-    if TargetHudStroke then TargetHudStroke.Transparency = 1 end
+    TargetHudFrame.BackgroundTransparency = 0
     if AvatarStroke then AvatarStroke.Transparency = 1 end
+    if TargetHudAccentBar then TargetHudAccentBar.BackgroundTransparency = 1 end
+    for _, e in ipairs(Cache.TargetHudBorderParts or {}) do
+        local o = e and e.obj
+        if o and o.Parent then
+            if e.kind == "stroke" then
+                o.Transparency = 1
+            elseif e.kind == "bg" then
+                o.BackgroundTransparency = 1
+            end
+        end
+    end
     TargetAvatar.ImageTransparency = 0
     TargetAvatar.BackgroundTransparency = 0
     TargetNameLabel.TextTransparency = 0
@@ -6177,19 +6477,33 @@ function ShowTargetHud()
 
     local info = TweenInfo.new(0.28, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
     table.insert(TargetHudTweens, TweenService:Create(TargetHudFrame, info, {GroupTransparency = 0}))
-    if TargetHudStroke then
-        table.insert(TargetHudTweens, TweenService:Create(TargetHudStroke, info, {Transparency = 0.35}))
-    end
     if AvatarStroke then
         table.insert(TargetHudTweens, TweenService:Create(AvatarStroke, info, {Transparency = 0.3}))
+    end
+    for _, e in ipairs(Cache.TargetHudBorderParts or {}) do
+        local o = e and e.obj
+        if o and o.Parent then
+            if e.kind == "stroke" then
+                table.insert(TargetHudTweens, TweenService:Create(o, info, {Transparency = 0}))
+            elseif e.kind == "bg" then
+                table.insert(TargetHudTweens, TweenService:Create(o, info, {BackgroundTransparency = 0}))
+            end
+        end
     end
     for _, tw in ipairs(TargetHudTweens) do tw:Play() end
 
     task.delay(0.31, function()
         if TargetHudVisible and TargetHudAnimationId == animationId then
             TargetHudFrame.GroupTransparency = 0
-            if TargetHudStroke then TargetHudStroke.Transparency = 0.35 end
             if AvatarStroke then AvatarStroke.Transparency = 0.3 end
+            if TargetHudAccentBar then TargetHudAccentBar.BackgroundTransparency = 0 end
+            for _, e in ipairs(Cache.TargetHudBorderParts or {}) do
+                local o = e and e.obj
+                if o and o.Parent then
+                    if e.kind == "stroke" then o.Transparency = 0
+                    elseif e.kind == "bg" then o.BackgroundTransparency = 0 end
+                end
+            end
         end
     end)
 end
@@ -6197,17 +6511,25 @@ end
 function HideTargetHud()
     if not TargetHudVisible then return end
     TargetHudVisible = false
+    Cache.TargetHudFollowPos = nil
     TargetHudAnimationId += 1
     local animationId = TargetHudAnimationId
     CancelTargetHudTweens()
 
     local info = TweenInfo.new(0.30, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
     table.insert(TargetHudTweens, TweenService:Create(TargetHudFrame, info, {GroupTransparency = 1}))
-    if TargetHudStroke then
-        table.insert(TargetHudTweens, TweenService:Create(TargetHudStroke, info, {Transparency = 1}))
-    end
     if AvatarStroke then
         table.insert(TargetHudTweens, TweenService:Create(AvatarStroke, info, {Transparency = 1}))
+    end
+    for _, e in ipairs(Cache.TargetHudBorderParts or {}) do
+        local o = e and e.obj
+        if o and o.Parent then
+            if e.kind == "stroke" then
+                table.insert(TargetHudTweens, TweenService:Create(o, info, {Transparency = 1}))
+            elseif e.kind == "bg" then
+                table.insert(TargetHudTweens, TweenService:Create(o, info, {BackgroundTransparency = 1}))
+            end
+        end
     end
     for _, tw in ipairs(TargetHudTweens) do tw:Play() end
 
@@ -6215,8 +6537,15 @@ function HideTargetHud()
         if not TargetHudVisible and TargetHudAnimationId == animationId then
             TargetHudFrame.Visible = false
             TargetHudFrame.GroupTransparency = 1
-            if TargetHudStroke then TargetHudStroke.Transparency = 1 end
             if AvatarStroke then AvatarStroke.Transparency = 1 end
+            if TargetHudAccentBar then TargetHudAccentBar.BackgroundTransparency = 1 end
+            for _, e in ipairs(Cache.TargetHudBorderParts or {}) do
+                local o = e and e.obj
+                if o and o.Parent then
+                    if e.kind == "stroke" then o.Transparency = 1
+                    elseif e.kind == "bg" then o.BackgroundTransparency = 1 end
+                end
+            end
         end
     end)
 end
@@ -6282,6 +6611,22 @@ pcall(function()
             end
         end
     end
+end)
+
+MenuAccentBar = Instance.new("Frame")
+MenuAccentBar.Name = "MenuAccentBar"
+MenuAccentBar.AnchorPoint = Vector2.new(0, 0)
+MenuAccentBar.Position = UDim2.fromOffset(0, 0)
+MenuAccentBar.Size = UDim2.new(1, 0, 0, 2)
+MenuAccentBar.BackgroundColor3 = (Theme and Theme.Accent) or Color3.fromRGB(160, 120, 255)
+MenuAccentBar.BorderSizePixel = 0
+MenuAccentBar.ZIndex = 50
+MenuAccentBar.Parent = MainFrame
+pcall(function()
+    if TrackThemeAccent then TrackThemeAccent(MenuAccentBar, "BackgroundColor3") end
+end)
+pcall(function()
+    table.insert(Cache.MenuBorderParts, { kind = "bg", obj = MenuAccentBar, solid = 0 })
 end)
 
 function AnxiumMenuBorder_SetVisible(visible, instant)
@@ -6355,19 +6700,65 @@ SidebarTop.BackgroundTransparency = 1
 SidebarTop.BorderSizePixel = 0
 SidebarTop.Parent = Sidebar
 
+local LogoRow = Instance.new("Frame")
+LogoRow.Name = "LogoRow"
+LogoRow.Size = UDim2.new(1, -12, 0, 44)
+LogoRow.Position = UDim2.new(0, 6, 0, 4)
+LogoRow.BackgroundTransparency = 1
+LogoRow.BorderSizePixel = 0
+LogoRow.Parent = SidebarTop
+local LogoRowLay = Instance.new("UIListLayout")
+LogoRowLay.FillDirection = Enum.FillDirection.Horizontal
+LogoRowLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+LogoRowLay.VerticalAlignment = Enum.VerticalAlignment.Center
+LogoRowLay.Padding = UDim.new(0, 0)
+LogoRowLay.SortOrder = Enum.SortOrder.LayoutOrder
+LogoRowLay.Parent = LogoRow
+
 LogoLabel = Instance.new("TextLabel")
-LogoLabel.Size = UDim2.new(1, -12, 0, 44)
-LogoLabel.Position = UDim2.new(0, 6, 0, 6)
+LogoLabel.Name = "LogoAnxium"
+LogoLabel.Size = UDim2.new(0, 0, 1, 0)
+LogoLabel.AutomaticSize = Enum.AutomaticSize.X
 LogoLabel.BackgroundTransparency = 1
-LogoLabel.RichText = true
-LogoLabel.Text = "ANXIUM<font color=\"#B48CFF\">HUB</font>"
+LogoLabel.RichText = false
+LogoLabel.Text = "ANXIUM"
 LogoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-LogoLabel.TextSize = 30
-LogoLabel.Font = Enum.Font.GothamBlack
-LogoLabel.TextXAlignment = Enum.TextXAlignment.Center
-pcall(ApplyLogoFont)
+LogoLabel.TextSize = 26
+LogoLabel.Font = SelectedFont
+LogoLabel.TextXAlignment = Enum.TextXAlignment.Right
 LogoLabel.TextYAlignment = Enum.TextYAlignment.Center
-LogoLabel.Parent = SidebarTop
+LogoLabel.LayoutOrder = 1
+LogoLabel.Parent = LogoRow
+
+LogoHubLabel = Instance.new("TextLabel")
+LogoHubLabel.Name = "LogoHub"
+LogoHubLabel.Size = UDim2.new(0, 0, 1, 0)
+LogoHubLabel.AutomaticSize = Enum.AutomaticSize.X
+LogoHubLabel.BackgroundTransparency = 1
+LogoHubLabel.RichText = false
+LogoHubLabel.Text = "HUB"
+LogoHubLabel.TextColor3 = Theme.Accent or Color3.fromRGB(180, 140, 255)
+LogoHubLabel.TextSize = 26
+LogoHubLabel.Font = SelectedFont
+LogoHubLabel.TextXAlignment = Enum.TextXAlignment.Left
+LogoHubLabel.TextYAlignment = Enum.TextYAlignment.Center
+LogoHubLabel.LayoutOrder = 2
+LogoHubLabel.Parent = LogoRow
+pcall(function()
+    if TrackThemeAccent then TrackThemeAccent(LogoHubLabel, "TextColor3") end
+end)
+pcall(ApplyLogoFont)
+task.defer(function()
+    pcall(ApplyLogoFont)
+end)
+task.delay(0.6, function() pcall(ApplyLogoFont) end)
+task.delay(1.5, function() pcall(ApplyLogoFont) end)
+task.delay(3.0, function()
+    pcall(function()
+        LoadLogoFont(true)
+        ApplyLogoFont()
+    end)
+end)
 pcall(function()
     if AnxiumUpdateBrandLogo then AnxiumUpdateBrandLogo() end
 end)
@@ -6501,15 +6892,33 @@ TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = Header
 
 VersionTag = Instance.new("TextLabel")
+VersionTag.Name = "VersionTag"
 VersionTag.Size = UDim2.new(0, 120, 1, 0)
 VersionTag.Position = UDim2.new(1, -130, 0, 0)
 VersionTag.BackgroundTransparency = 1
-VersionTag.Text = "beta 1.0.6"
+VersionTag.Text = tostring(AnxiumActualVersion or "")
 VersionTag.TextColor3 = Color3.fromRGB(255, 255, 255)
 VersionTag.TextSize = 11
-VersionTag.Font = SelectedFont
+VersionTag.Font = Enum.Font.SourceSansBold
 VersionTag.TextXAlignment = Enum.TextXAlignment.Right
 VersionTag.Parent = Header
+task.spawn(function()
+    for _ = 1, 8 do
+        if not VersionTag then break end
+        local v = AnxiumActualVersion
+        if not v or v == "" then
+            v = AnxiumFetchActualVersion and AnxiumFetchActualVersion() or nil
+        end
+        if v and v ~= "" then
+            AnxiumActualVersion = v
+            pcall(function()
+                VersionTag.Text = tostring(v)
+            end)
+            break
+        end
+        task.wait(0.25)
+    end
+end)
 
 MakeDraggable(MainFrame, Header)
 MakeDraggable(MainFrame, LogoLabel)
@@ -6850,11 +7259,6 @@ function CreateSidebarTab(name, order)
     Accent.BorderSizePixel = 0
     Accent.Visible = false
     Accent.Parent = Btn
-    do
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(1, 0)
-        c.Parent = Accent
-    end
 
     local IconImg = Instance.new("ImageLabel")
     IconImg.Name = "TabIcon"
@@ -6909,6 +7313,7 @@ function CreateSidebarTab(name, order)
     end)
 
     local Scroll = Instance.new("ScrollingFrame")
+    Scroll.Name = "TabScroll_" .. tostring(name)
     Scroll.Size = UDim2.new(1, -184 - 12, 1, -56 - 12)
     Scroll.Position = UDim2.new(0, 176 + 6, 0, 52 + 6)
     Scroll.BackgroundTransparency = 1
@@ -6925,28 +7330,128 @@ function CreateSidebarTab(name, order)
     Scroll.ScrollingDirection = Enum.ScrollingDirection.Y
     Scroll.Visible = false
     Scroll.Parent = MainFrame
+    local twoColTab = (name ~= "Configs" and name ~= "Scripts" and name ~= "Search")
+    pcall(function()
+        Scroll:SetAttribute("AnxiumTwoCol", twoColTab == true)
+        Scroll:SetAttribute("AnxiumTabName", tostring(name))
+    end)
 
     local Layout = Instance.new("UIListLayout")
+    Layout.Name = "TabLayout"
     Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    Layout.Padding = UDim.new(0, 16)
+    Layout.VerticalAlignment = Enum.VerticalAlignment.Top
+    Layout.Padding = UDim.new(0, 8)
     Layout.SortOrder = Enum.SortOrder.LayoutOrder
+    Layout.FillDirection = Enum.FillDirection.Vertical
     Layout.Parent = Scroll
 
     local Pad = Instance.new("UIPadding")
-    Pad.PaddingTop = UDim.new(0, 8)
-    Pad.PaddingBottom = UDim.new(0, 20)
+    Pad.PaddingTop = UDim.new(0, 6)
+    Pad.PaddingBottom = UDim.new(0, 10)
+    Pad.PaddingLeft = UDim.new(0, 6)
+    Pad.PaddingRight = UDim.new(0, 6)
     Pad.Parent = Scroll
+
+    local colLeft, colRight, colRow, leftLay, rightLay
+    if twoColTab then
+        colRow = Instance.new("Frame")
+        colRow.Name = "TwoColRow"
+        colRow.Size = UDim2.new(1, 0, 0, 1)
+        colRow.BackgroundTransparency = 1
+        colRow.BorderSizePixel = 0
+        colRow.LayoutOrder = 0
+        colRow.Parent = Scroll
+
+        colLeft = Instance.new("Frame")
+        colLeft.Name = "ColLeft"
+        colLeft.Size = UDim2.new(0.5, -5, 0, 1)
+        colLeft.Position = UDim2.new(0, 0, 0, 0)
+        colLeft.BackgroundTransparency = 1
+        colLeft.BorderSizePixel = 0
+        colLeft.Parent = colRow
+
+        colRight = Instance.new("Frame")
+        colRight.Name = "ColRight"
+        colRight.Size = UDim2.new(0.5, -5, 0, 1)
+        colRight.Position = UDim2.new(0.5, 5, 0, 0)
+        colRight.BackgroundTransparency = 1
+        colRight.BorderSizePixel = 0
+        colRight.Parent = colRow
+
+        leftLay = Instance.new("UIListLayout")
+        leftLay.Name = "ColLayout"
+        leftLay.FillDirection = Enum.FillDirection.Vertical
+        leftLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+        leftLay.VerticalAlignment = Enum.VerticalAlignment.Top
+        leftLay.SortOrder = Enum.SortOrder.LayoutOrder
+        leftLay.Padding = UDim.new(0, 6)
+        leftLay.Parent = colLeft
+
+        rightLay = Instance.new("UIListLayout")
+        rightLay.Name = "ColLayout"
+        rightLay.FillDirection = Enum.FillDirection.Vertical
+        rightLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+        rightLay.VerticalAlignment = Enum.VerticalAlignment.Top
+        rightLay.SortOrder = Enum.SortOrder.LayoutOrder
+        rightLay.Padding = UDim.new(0, 6)
+        rightLay.Parent = colRight
+
+        Cache.TabColumns = Cache.TabColumns or {}
+        Cache.TabColumns[Scroll] = {
+            row = colRow,
+            left = colLeft,
+            right = colRight,
+            leftLay = leftLay,
+            rightLay = rightLay,
+        }
+    end
 
     local function refreshTabCanvas()
         local h = 0
-        pcall(function()
-            h = Layout.AbsoluteContentSize.Y
-        end)
-        h = h + 8 + 20 + 12
+        if twoColTab and colLeft and colRight and colRow then
+            local lh, rh = 0, 0
+            pcall(function()
+                if leftLay then lh = leftLay.AbsoluteContentSize.Y end
+            end)
+            pcall(function()
+                if rightLay then rh = rightLay.AbsoluteContentSize.Y end
+            end)
+            if lh < 1 then
+                for _, ch in ipairs(colLeft:GetChildren()) do
+                    if ch:IsA("GuiObject") and ch.Visible and not ch:IsA("UIListLayout") then
+                        local hh = ch.Size.Y.Offset
+                        if hh < 1 then hh = ch.AbsoluteSize.Y end
+                        if hh > 0 then lh = lh + hh + 6 end
+                    end
+                end
+            end
+            if rh < 1 then
+                for _, ch in ipairs(colRight:GetChildren()) do
+                    if ch:IsA("GuiObject") and ch.Visible and not ch:IsA("UIListLayout") then
+                        local hh = ch.Size.Y.Offset
+                        if hh < 1 then hh = ch.AbsoluteSize.Y end
+                        if hh > 0 then rh = rh + hh + 6 end
+                    end
+                end
+            end
+            lh = math.max(lh, 1)
+            rh = math.max(rh, 1)
+            colLeft.Size = UDim2.new(0.5, -5, 0, lh)
+            colRight.Size = UDim2.new(0.5, -5, 0, rh)
+            h = math.max(lh, rh)
+            colRow.Size = UDim2.new(1, 0, 0, h)
+        else
+            pcall(function()
+                h = Layout.AbsoluteContentSize.Y
+            end)
+        end
+        h = h + 6 + 10 + 8
         if h < 1 then h = 1 end
         Scroll.CanvasSize = UDim2.new(0, 0, 0, h)
     end
     Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshTabCanvas)
+    if leftLay then leftLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() task.defer(refreshTabCanvas) end) end
+    if rightLay then rightLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() task.defer(refreshTabCanvas) end) end
     Scroll.ChildAdded:Connect(function()
         task.defer(refreshTabCanvas)
     end)
@@ -8457,6 +8962,7 @@ function AnxiumPopupColorRow(parent, name, layoutOrder, colorKey, defaultCol, on
     local Row = Instance.new("Frame")
     Row.Size = UDim2.new(1, 0, 0, 32)
     Row.BackgroundColor3 = Theme.Card or Color3.fromRGB(20, 20, 24)
+    Row.BackgroundTransparency = 1
     Row.BorderSizePixel = 0
     Row.LayoutOrder = layoutOrder or 1
     Row.Parent = parent
@@ -8502,6 +9008,7 @@ function AnxiumPopupSlider(parent, name, minVal, maxVal, defaultVal, layoutOrder
     local Row = Instance.new("Frame")
     Row.Size = UDim2.new(1, 0, 0, 46)
     Row.BackgroundColor3 = Theme.Card or Color3.fromRGB(20, 20, 24)
+    Row.BackgroundTransparency = 1
     Row.BorderSizePixel = 0
     Row.LayoutOrder = layoutOrder or 1
     Row.Parent = parent
@@ -8813,7 +9320,99 @@ IsAnxiumGroupHost = function(host)
     return false
 end
 
-CreateGroupPanel = function(title, layoutOrder, parentTab)
+
+function AnxiumRefreshColumnHeights(scroll)
+    if not scroll then return end
+    Cache.TabColumns = Cache.TabColumns or {}
+    local cols = Cache.TabColumns[scroll]
+    if not cols or not cols.left or not cols.right or not cols.row then return end
+    local lh, rh = 0, 0
+    pcall(function()
+        if cols.leftLay then lh = cols.leftLay.AbsoluteContentSize.Y end
+    end)
+    pcall(function()
+        if cols.rightLay then rh = cols.rightLay.AbsoluteContentSize.Y end
+    end)
+    if lh < 1 then
+        for _, ch in ipairs(cols.left:GetChildren()) do
+            if ch:IsA("GuiObject") and ch.Visible and not ch:IsA("UIListLayout") and not ch:IsA("UIPadding") then
+                local hh = ch.Size.Y.Offset
+                if hh < 1 then hh = ch.AbsoluteSize.Y end
+                if hh > 0 then lh = lh + hh + 6 end
+            end
+        end
+    end
+    if rh < 1 then
+        for _, ch in ipairs(cols.right:GetChildren()) do
+            if ch:IsA("GuiObject") and ch.Visible and not ch:IsA("UIListLayout") and not ch:IsA("UIPadding") then
+                local hh = ch.Size.Y.Offset
+                if hh < 1 then hh = ch.AbsoluteSize.Y end
+                if hh > 0 then rh = rh + hh + 6 end
+            end
+        end
+    end
+    lh = math.max(lh, 1)
+    rh = math.max(rh, 1)
+    cols.left.Size = UDim2.new(0.5, -5, 0, lh)
+    cols.right.Size = UDim2.new(0.5, -5, 0, rh)
+    local h = math.max(lh, rh)
+    cols.row.Size = UDim2.new(1, 0, 0, h)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(h + 24, 1))
+end
+
+function AnxiumRebalanceTabColumns(scroll)
+    if not scroll then return end
+    Cache.TabColumns = Cache.TabColumns or {}
+    local cols = Cache.TabColumns[scroll]
+    if not cols or not cols.left or not cols.right then return end
+    local items = {}
+    local function collect(col)
+        for _, ch in ipairs(col:GetChildren()) do
+            if ch:IsA("GuiObject") and ch.Name and string.sub(ch.Name, 1, 6) == "Group_" then
+                local h = ch.Size.Y.Offset
+                if h < 1 then h = ch.AbsoluteSize.Y end
+                items[#items + 1] = {
+                    inst = ch,
+                    order = tonumber(ch.LayoutOrder) or 0,
+                    height = math.max(h, 1),
+                }
+            end
+        end
+    end
+    collect(cols.left)
+    collect(cols.right)
+    if #items < 2 then
+        AnxiumRefreshColumnHeights(scroll)
+        return
+    end
+    table.sort(items, function(a, b)
+        if a.order == b.order then
+            return tostring(a.inst.Name) < tostring(b.inst.Name)
+        end
+        return a.order < b.order
+    end)
+    local leftH, rightH = 0, 0
+    local pad = 6
+    for _, it in ipairs(items) do
+        if leftH <= rightH then
+            it.inst.Parent = cols.left
+            leftH = leftH + it.height + pad
+        else
+            it.inst.Parent = cols.right
+            rightH = rightH + it.height + pad
+        end
+    end
+    AnxiumRefreshColumnHeights(scroll)
+end
+
+function AnxiumRebalanceAllColumns()
+    Cache.TabColumns = Cache.TabColumns or {}
+    for scroll, _ in pairs(Cache.TabColumns) do
+        pcall(AnxiumRebalanceTabColumns, scroll)
+    end
+end
+
+CreateGroupPanel = function(title, layoutOrder, parentTab, side)
     if not parentTab then return parentTab end
     local function prettyTitle(s)
         s = tostring(s or "")
@@ -8821,31 +9420,81 @@ CreateGroupPanel = function(title, layoutOrder, parentTab)
         if s == string.upper(s) then return s end
         return string.upper(string.sub(s, 1, 1)) .. string.lower(string.sub(s, 2))
     end
+    local sideKey = nil
+    if side ~= nil then
+        local s = string.lower(tostring(side)):gsub("%s+", "")
+        if s == "left" or s == "l" or s == "1" then
+            sideKey = "left"
+        elseif s == "right" or s == "r" or s == "2" then
+            sideKey = "right"
+        end
+    end
+    local twoCol = false
+    pcall(function()
+        if parentTab and parentTab.GetAttribute then
+            twoCol = parentTab:GetAttribute("AnxiumTwoCol") == true
+        end
+    end)
+    local hostParent = parentTab
+    if twoCol and parentTab then
+        Cache.TabColumns = Cache.TabColumns or {}
+        local cols = Cache.TabColumns[parentTab]
+        if cols and cols.left and cols.right then
+            if sideKey == "left" then
+                hostParent = cols.left
+            elseif sideKey == "right" then
+                hostParent = cols.right
+            else
+                Cache.TabColIndex = Cache.TabColIndex or {}
+                local idx = (Cache.TabColIndex[parentTab] or 0) + 1
+                Cache.TabColIndex[parentTab] = idx
+                if (idx % 2) == 1 then
+                    hostParent = cols.left
+                else
+                    hostParent = cols.right
+                end
+            end
+        end
+    end
+    local wrapScale = 1
+    local wrapPad = 0
+    if not twoCol then
+        wrapScale = 0.96
+        wrapPad = 0
+    end
+
     local wrap = Instance.new("Frame")
     wrap.Name = "Group_" .. tostring(title):gsub("%s+", "_")
-    wrap.Size = UDim2.new(0.96, 0, 0, 0)
+    wrap.Size = UDim2.new(wrapScale, wrapPad, 0, 0)
     wrap.AutomaticSize = Enum.AutomaticSize.None
     wrap.BackgroundTransparency = 1
     wrap.BorderSizePixel = 0
     wrap.LayoutOrder = layoutOrder or 0
     wrap.ClipsDescendants = false
-    wrap.Parent = parentTab
+    wrap.Parent = hostParent
+    pcall(function()
+        wrap:SetAttribute("AnxiumTwoCol", twoCol == true)
+        if twoCol and parentTab then
+            wrap:SetAttribute("AnxiumColScroll", parentTab.Name)
+        end
+    end)
 
     local head = Instance.new("TextLabel")
     head.Name = "GroupTitle"
     head.Size = UDim2.new(0, 0, 0, 16)
     head.AutomaticSize = Enum.AutomaticSize.X
     head.Position = UDim2.fromOffset(14, 0)
-    head.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+    head.BackgroundColor3 = (Theme and Theme.Bg) or Color3.fromRGB(14, 14, 16)
     head.BackgroundTransparency = 0
     head.BorderSizePixel = 0
     head.Text = prettyTitle(title or "")
     head.TextColor3 = Color3.fromRGB(255, 255, 255)
-    head.TextSize = 11
+    head.TextSize = 12
     head.Font = SelectedFont
     head.TextXAlignment = Enum.TextXAlignment.Left
+    head.TextStrokeTransparency = 1
     head.LayoutOrder = 0
-    head.ZIndex = 3
+    head.ZIndex = 5
     head.Parent = wrap
     local titlePad = Instance.new("UIPadding")
     titlePad.PaddingLeft = UDim.new(0, 6)
@@ -8882,8 +9531,8 @@ CreateGroupPanel = function(title, layoutOrder, parentTab)
         end
     end)
     local cardPad = Instance.new("UIPadding")
-    cardPad.PaddingTop = UDim.new(0, 6)
-    cardPad.PaddingBottom = UDim.new(0, 6)
+    cardPad.PaddingTop = UDim.new(0, 4)
+    cardPad.PaddingBottom = UDim.new(0, 4)
     cardPad.PaddingLeft = UDim.new(0, 8)
     cardPad.PaddingRight = UDim.new(0, 8)
     cardPad.Parent = card
@@ -8930,25 +9579,51 @@ CreateGroupPanel = function(title, layoutOrder, parentTab)
         pcall(function()
             if AnxiumRefreshGroupDividers then AnxiumRefreshGroupDividers(content) end
         end)
-        local cardH = ch + 12
-        if cardH < 12 then cardH = 12 end
+        local cardH = ch + 8
+        if cardH < 10 then cardH = 10 end
         card.Size = UDim2.new(1, 0, 0, cardH)
-        local wrapH = 8 + cardH + 6
-        wrap.Size = UDim2.new(0.96, 0, 0, wrapH)
+        local bottomGap = 0
+        local isTwo = false
         pcall(function()
-            if parentTab and parentTab:IsA("ScrollingFrame") then
+            isTwo = wrap:GetAttribute("AnxiumTwoCol") == true
+        end)
+        if not isTwo then
+            bottomGap = 2
+        end
+        local wrapH = 8 + cardH + bottomGap
+        if isTwo then
+            wrap.Size = UDim2.new(1, 0, 0, wrapH)
+        else
+            wrap.Size = UDim2.new(0.96, 0, 0, wrapH)
+        end
+        pcall(function()
+            if not parentTab then return end
+            if parentTab:IsA("ScrollingFrame") then
+                local cols = Cache.TabColumns and Cache.TabColumns[parentTab]
+                if cols and cols.left and cols.right and cols.row then
+                    if AnxiumRefreshColumnHeights then
+                        AnxiumRefreshColumnHeights(parentTab)
+                    else
+                        local lh, rh = 0, 0
+                        pcall(function() if cols.leftLay then lh = cols.leftLay.AbsoluteContentSize.Y end end)
+                        pcall(function() if cols.rightLay then rh = cols.rightLay.AbsoluteContentSize.Y end end)
+                        lh = math.max(lh, 1)
+                        rh = math.max(rh, 1)
+                        cols.left.Size = UDim2.new(0.5, -5, 0, lh)
+                        cols.right.Size = UDim2.new(0.5, -5, 0, rh)
+                        local h = math.max(lh, rh)
+                        cols.row.Size = UDim2.new(1, 0, 0, h)
+                        parentTab.CanvasSize = UDim2.new(0, 0, 0, math.max(h + 24, 1))
+                    end
+                    return
+                end
                 local lay = parentTab:FindFirstChildOfClass("UIListLayout")
                 if lay then
                     local h = 0
-                    for _, child in ipairs(parentTab:GetChildren()) do
-                        if child:IsA("GuiObject") and child.Visible and not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
-                            local hh = child.Size.Y.Offset
-                            if hh < 1 then hh = child.AbsoluteSize.Y end
-                            if hh > 0 then h = h + hh + 16 end
-                        end
-                    end
-                    if h < lay.AbsoluteContentSize.Y then h = lay.AbsoluteContentSize.Y end
-                    parentTab.CanvasSize = UDim2.new(0, 0, 0, math.max(h + 40, 1))
+                    pcall(function()
+                        h = lay.AbsoluteContentSize.Y
+                    end)
+                    parentTab.CanvasSize = UDim2.new(0, 0, 0, math.max(h + 24, 1))
                 end
             end
         end)
@@ -9092,13 +9767,10 @@ CreateSliderRow = function(name, minVal, maxVal, defaultVal, layoutOrder, parent
     ValueLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
     ValueLbl.Parent = SliderBar
     pcall(function()
-        if ApplyEspNameFontToLabel then
-            ApplyEspNameFontToLabel(ValueLbl, 12)
-        else
-            ValueLbl.Font = Enum.Font.Code
-            ValueLbl.TextSize = 12
-        end
+        ApplySliderValueFont(ValueLbl, 12)
     end)
+    Cache.SliderValueLabels = Cache.SliderValueLabels or {}
+    table.insert(Cache.SliderValueLabels, ValueLbl)
 
     local isDragging = false
     local dragConn = nil
@@ -9156,7 +9828,7 @@ CreateSliderRow = function(name, minVal, maxVal, defaultVal, layoutOrder, parent
             ValueLbl.Position = UDim2.new(tip, 0, 0.5, 0)
             ValueLbl.Text = formatSliderValue(value)
             pcall(function()
-                if ApplyEspNameFontToLabel then ApplyEspNameFontToLabel(ValueLbl, 12) end
+                ApplySliderValueFont(ValueLbl, 12)
             end)
         end
         Label.Text = tostring(name)
@@ -9248,7 +9920,7 @@ CreateSliderRow = function(name, minVal, maxVal, defaultVal, layoutOrder, parent
             ValueLbl.Position = UDim2.new(tip, 0, 0.5, 0)
             ValueLbl.Text = formatSliderValue(newVal)
             pcall(function()
-                if ApplyEspNameFontToLabel then ApplyEspNameFontToLabel(ValueLbl, 12) end
+                ApplySliderValueFont(ValueLbl, 12)
             end)
         end
         Label.Text = tostring(name)
@@ -9293,7 +9965,7 @@ function RefreshAllSliders()
         ['Arrow Pulse Speed'] = function() return Config.ArrowPulseSpeed or 3 end,
         ['Arrow Transparency'] = function() return math.floor((tonumber(Config.ArrowTransparency) or 0.05) * 100) end,
         ['Scope Thickness'] = function() return math.clamp(math.floor(tonumber(Config.ScopeThickness) or 2), 1, 10) end,
-        ['Fill Rot Speed'] = function() return Config.BoxFillRotationSpeed or 2 end,
+        ['Box Fill Transparency'] = function() return math.floor((tonumber(Config.BoxFillTransparency) or 0.55) * 100 + 0.5) end,
         ['Spin Speed'] = function() return Config.SpinCrosshairSpeed or 180 end,
         ['Spin Size'] = function() return Config.SpinCrosshairSize or 12 end,
         ['Spin Thickness'] = function() return Config.SpinCrosshairThickness or 1.4 end,
@@ -9304,6 +9976,9 @@ function RefreshAllSliders()
         ['Scope Zoom FOV'] = function() return Config.ScopeZoomFOV or 40 end,
         ['Arrow Radius'] = function() return math.floor((Config.ArrowDistance or 0.42) * 100) end,
         ['Arrow Size'] = function() return math.floor(tonumber(Config.ArrowSize) or 34) end,
+        ['Hitmarker Size'] = function() return math.floor(tonumber(Config.HitmarkerSize) or 7) end,
+        ['Hitmarker Gap'] = function() return math.floor(tonumber(Config.HitmarkerGap) or 3) end,
+        ['Hitmarker Thickness'] = function() return tonumber(Config.HitmarkerThickness) or 1.4 end,
         ['Arrow Grad Speed'] = function() return math.floor((Config.ArrowGradientSpeed or 0.35) * 10) end,
         ['FOV Value'] = function() return Config.CameraFovValue or 120 end,
         ['Darkness'] = function() return math.floor(tonumber(Config.DarkModeIntensity) or 50) end,
@@ -9356,6 +10031,10 @@ function RefreshAllSliders()
         ['Target Line Trans'] = function() return math.floor((Config.TargetLineTransparency or 0.15) * 100) end,
         ['AA Pitch'] = function() return Config.AntiAimPitch end,
         ['AA Yaw'] = function() return Config.AntiAimYaw end,
+        ['AA Random Pitch From'] = function() return tonumber(Config.AntiAimRandomPitchMin) or -75 end,
+        ['AA Random Pitch To'] = function() return tonumber(Config.AntiAimRandomPitchMax) or 75 end,
+        ['AA Random Yaw Radius From'] = function() return tonumber(Config.AntiAimRandomYawMin) or -45 end,
+        ['AA Random Yaw Radius To'] = function() return tonumber(Config.AntiAimRandomYawMax) or 45 end,
         ['AA Jitter Range'] = function() return Config.AntiAimJitter or 35 end,
         ['AA Spin Speed'] = function() return Config.AntiAimSpinSpeed or 720 end,
         ['AA TP Radius'] = function() return Config.AntiAimTPRadius or 5 end,
@@ -9399,6 +10078,9 @@ function RefreshAllSliders()
             end
         end
     end
+    pcall(function()
+        if RefreshAllSliderValueFonts then RefreshAllSliderValueFonts() end
+    end)
     pcall(function()
         if Cache.RefreshSilentV2PartList then Cache.RefreshSilentV2PartList() end
         if Cache.RefreshAimPartList then Cache.RefreshAimPartList() end
@@ -9490,11 +10172,15 @@ EspTextOutlineBtn.MouseButton1Click:Connect(function()
     UpdateSwitch(Config.EspTextOutlineEnabled, EspTextOutlineBg, EspTextOutlineKnob, "Outline")
     if EspTextOutline_Refresh then pcall(EspTextOutline_Refresh) end
 end)
-BoxFillBtn, BoxFillBg, BoxFillKnob = CreateFeatureRow("Box Fill Gradient", 1.02, VisualsTab, "Color_BoxEspFill")
-BoxOutlineGradBtn, BoxOutlineGradBg, BoxOutlineGradKnob = CreateFeatureRow("Box Outline Gradient", 1.03, VisualsTab)
-BoxFillRotBtn, BoxFillRotBg, BoxFillRotKnob = CreateFeatureRow("Fill Rotation", 1.04, VisualsTab)
-CreateSliderRow("Fill Rot Speed", 0.1, 10, Config.BoxFillRotationSpeed or 2, 1.05, VisualsTab, function(val)
-    Config.BoxFillRotationSpeed = val
+EspShadowBtn, EspShadowBg, EspShadowKnob = CreateFeatureRow("Shadow", 1.16, VisualsTab)
+EspShadowBtn.MouseButton1Click:Connect(function()
+    Config.EspShadowEnabled = not (Config.EspShadowEnabled == true)
+    UpdateSwitch(Config.EspShadowEnabled, EspShadowBg, EspShadowKnob, "Shadow")
+    if EspShadow_RefreshAll then pcall(EspShadow_RefreshAll) end
+end)
+BoxFillBtn, BoxFillBg, BoxFillKnob = CreateFeatureRow("Box Fill", 1.02, VisualsTab, "Color_BoxEspFill")
+CreateSliderRow("Box Fill Transparency", 0, 100, math.floor((tonumber(Config.BoxFillTransparency) or 0.55) * 100 + 0.5), 1.03, VisualsTab, function(val)
+    Config.BoxFillTransparency = math.clamp(val / 100, 0, 1)
 end)
 
 do
@@ -10601,14 +11287,12 @@ end
 
 do
     local Row = Instance.new("Frame")
-    Row.Size = UDim2.new(0.96, 0, 0, 34)
+    Row.Size = UDim2.new(1, 0, 0, 30)
     Row.BackgroundColor3 = Theme.Card
+    Row.BackgroundTransparency = 1
     Row.BorderSizePixel = 0
     Row.LayoutOrder = 9.48
     Row.Parent = ResolveUIParent(VisualsTab)
-    local Corner = Instance.new("UICorner")
-    Corner.CornerRadius = UDim.new(0, 9)
-    Corner.Parent = Row
     local Label = Instance.new("TextLabel")
     Label.Size = UDim2.new(0.4, 0, 1, 0)
     Label.Position = UDim2.new(0, 12, 0, 0)
@@ -10623,6 +11307,7 @@ do
     KeyLbl.Size = UDim2.new(0, 70, 0, 22)
     KeyLbl.Position = UDim2.new(1, -150, 0.5, -11)
     KeyLbl.BackgroundColor3 = Theme.BgTertiary
+    KeyLbl.BackgroundTransparency = 1
     KeyLbl.BorderSizePixel = 0
     KeyLbl.Text = (Config.ScopeKey and Config.ScopeKey ~= "") and ("[" .. Config.ScopeKey .. "]") or "[-]"
     KeyLbl.TextColor3 = Theme.TextDim
@@ -10644,6 +11329,7 @@ do
     ClrBtn.Size = UDim2.new(0, 22, 0, 22)
     ClrBtn.Position = UDim2.new(1, -24, 0.5, -11)
     ClrBtn.BackgroundColor3 = Theme.BgTertiary
+    ClrBtn.BackgroundTransparency = 1
     ClrBtn.BorderSizePixel = 0
     ClrBtn.Text = "×"
     ClrBtn.TextColor3 = Theme.Text
@@ -10953,6 +11639,16 @@ CreateSliderRow("Lightning Duration", 10, 300, math.floor((tonumber(Config.KillL
 end)
 KillLogsBtn, KillLogsBg, KillLogsKnob = CreateFeatureRow("Kill Logs", 9.977, VisualsTab, "Color_KillLog")
 HitLogsBtn, HitLogsBg, HitLogsKnob = CreateFeatureRow("Hit Logs", 9.978, VisualsTab, "Color_HitLog")
+HitmarkerBtn, HitmarkerBg, HitmarkerKnob = CreateFeatureRow("Hitmarker", 9.9785, VisualsTab, "Color_Hitmarker")
+CreateSliderRow("Hitmarker Size", 3, 16, math.floor(tonumber(Config.HitmarkerSize) or 7), 9.9786, VisualsTab, function(val)
+    Config.HitmarkerSize = math.clamp(math.floor(val + 0.5), 3, 16)
+end)
+CreateSliderRow("Hitmarker Gap", 0, 10, math.floor(tonumber(Config.HitmarkerGap) or 3), 9.9787, VisualsTab, function(val)
+    Config.HitmarkerGap = math.clamp(math.floor(val + 0.5), 0, 10)
+end)
+CreateSliderRow("Hitmarker Thickness", 1, 4, math.floor(tonumber(Config.HitmarkerThickness) or 1.4), 9.9788, VisualsTab, function(val)
+    Config.HitmarkerThickness = math.clamp(val, 1, 4)
+end)
 CreateGroupPanel("Camera", 9.8, VisualsTab)
 CameraFovBtn, CameraFovBg, CameraFovKnob = CreateFeatureRow("Camera FOV", 9.9, VisualsTab)
 CreateSliderRow("FOV Value", 1, 120, Config.CameraFovValue or 120, 9.95, VisualsTab, function(val)
@@ -12016,6 +12712,7 @@ Cache.RefreshAimPartList = CreateBodyPartList("Aimbot Hit Part", 5.1, function()
 end, function(v) Config.AimTargetPart = v end, CombatTab)
 
 TargetHudBtn, TargetHudBg, TargetHudKnob = CreateFeatureRow("Target HUD", 6, CombatTab, "Color_TargetHud")
+TargetHudFollowBtn, TargetHudFollowBg, TargetHudFollowKnob = CreateFeatureRow("Target Follow", 6.01, CombatTab)
 TargetLineBtn, TargetLineBg, TargetLineKnob = CreateFeatureRow("Target Line", 6.1, CombatTab, "Color_TargetLine")
 TargetLineVisBtn, TargetLineVisBg, TargetLineVisKnob = CreateFeatureRow("TL Visible Check", 6.12, CombatTab)
 CreateSliderRow("Target Line Trans", 0, 100, math.floor((Config.TargetLineTransparency or 0.15) * 100), 6.15, CombatTab, function(val)
@@ -12297,6 +12994,7 @@ do
         KeyLbl.Size = UDim2.fromOffset(70, 22)
         KeyLbl.Position = UDim2.new(1, -150, 0.5, -11)
         KeyLbl.BackgroundColor3 = Theme.BgTertiary
+        KeyLbl.BackgroundTransparency = 1
         KeyLbl.BorderSizePixel = 0
         local curK = Config[cfgKey]
         KeyLbl.Text = (curK and curK ~= "") and ("[" .. curK .. "]") or "[-]"
@@ -12304,11 +13002,6 @@ do
         KeyLbl.TextSize = 11
         KeyLbl.Font = SelectedFont
         KeyLbl.Parent = Row
-        do
-            local c = Instance.new("UICorner")
-            c.CornerRadius = UDim.new(0, 6)
-            c.Parent = KeyLbl
-        end
         Cache.AAManualKeyLabels[side] = KeyLbl
         local SetBtn = Instance.new("TextButton")
         SetBtn.Size = UDim2.fromOffset(44, 22)
@@ -12325,6 +13018,7 @@ do
         ClrBtn.Size = UDim2.fromOffset(22, 22)
         ClrBtn.Position = UDim2.new(1, -24, 0.5, -11)
         ClrBtn.BackgroundColor3 = Theme.BgTertiary
+        ClrBtn.BackgroundTransparency = 1
         ClrBtn.BorderSizePixel = 0
         ClrBtn.Text = "×"
         ClrBtn.TextColor3 = Theme.Text
@@ -12367,9 +13061,21 @@ AntiAimRandPitchBtn, AntiAimRandPitchBg, AntiAimRandPitchKnob = CreateFeatureRow
 CreateSliderRow("AA Random Pitch (ms)", 20, 1000, math.floor(tonumber(Config.AntiAimRandomPitchMs) or 120), 8.92, CombatTab, function(val)
     Config.AntiAimRandomPitchMs = math.floor(val + 0.5)
 end)
+CreateSliderRow("AA Random Pitch From", -75, 75, tonumber(Config.AntiAimRandomPitchMin) or -75, 8.921, CombatTab, function(val)
+    Config.AntiAimRandomPitchMin = val
+end)
+CreateSliderRow("AA Random Pitch To", -75, 75, tonumber(Config.AntiAimRandomPitchMax) or 75, 8.922, CombatTab, function(val)
+    Config.AntiAimRandomPitchMax = val
+end)
 AntiAimRandYawBtn, AntiAimRandYawBg, AntiAimRandYawKnob = CreateFeatureRow("AA Random Yaw", 8.93, CombatTab)
 CreateSliderRow("AA Random Yaw (ms)", 20, 1000, math.floor(tonumber(Config.AntiAimRandomYawMs) or 120), 8.94, CombatTab, function(val)
     Config.AntiAimRandomYawMs = math.floor(val + 0.5)
+end)
+CreateSliderRow("AA Random Yaw Radius From", -180, 180, tonumber(Config.AntiAimRandomYawMin) or -45, 8.941, CombatTab, function(val)
+    Config.AntiAimRandomYawMin = val
+end)
+CreateSliderRow("AA Random Yaw Radius To", -180, 180, tonumber(Config.AntiAimRandomYawMax) or 45, 8.942, CombatTab, function(val)
+    Config.AntiAimRandomYawMax = val
 end)
 
 AAManualArrowsBtn, AAManualArrowsBg, AAManualArrowsKnob = CreateFeatureRow("AA Manual Arrows", 8.805, CombatTab, "Color_AAManualArrow", "Color_AAManualArrowActive")
@@ -13131,14 +13837,12 @@ CreateSliderRow("Effect Segments", 16, 80, math.floor(tonumber(Config.PeekAssist
 end)
 do
     local Row = Instance.new("Frame")
-    Row.Size = UDim2.new(0.96, 0, 0, 34)
+    Row.Size = UDim2.new(1, 0, 0, 28)
     Row.BackgroundColor3 = Theme.Card
+    Row.BackgroundTransparency = 1
     Row.BorderSizePixel = 0
     Row.LayoutOrder = 8.79
     Row.Parent = ResolveUIParent(MovementTab)
-    local Rc = Instance.new("UICorner")
-    Rc.CornerRadius = UDim.new(0, 8)
-    Rc.Parent = Row
     local Lbl = Instance.new("TextLabel")
     Lbl.Size = UDim2.new(1, -20, 1, 0)
     Lbl.Position = UDim2.fromOffset(12, 0)
@@ -13576,10 +14280,14 @@ CreateSliderRow("Menu Transparency", 0, 90, math.floor((tonumber(Config.MenuTran
 end)
 
 MenuSoundsBtn, MenuSoundsBg, MenuSoundsKnob = CreateFeatureRow("Menu Sounds", 3, SettingsTab)
+MenuBlurBtn, MenuBlurBg, MenuBlurKnob = CreateFeatureRow("Blur", 3.5, SettingsTab)
 HideWatermarkBtn, HideWatermarkBg, HideWatermarkKnob = CreateFeatureRow("Hide Watermark", 5, SettingsTab)
 NotifyToggleBtn, NotifyToggleBg, NotifyToggleKnob = CreateFeatureRow("Notify", 8, SettingsTab)
 pcall(function()
     UpdateSwitch(Config.MenuSoundsEnabled == true, MenuSoundsBg, MenuSoundsKnob)
+    pcall(function()
+        UpdateSwitch(Config.MenuBlurEnabled == true, MenuBlurBg, MenuBlurKnob)
+    end)
     pcall(function()
         UpdateSwitch(Config.NotifyEnabled ~= false, NotifyToggleBg, NotifyToggleKnob)
     end)
@@ -13605,6 +14313,22 @@ MenuSoundsBtn.MouseButton1Click:Connect(function()
         end
     end)
     Notify("Anxium", "Menu Sounds" .. (newState and " enabled" or " disabled"))
+end)
+
+MenuBlurBtn.MouseButton1Click:Connect(function()
+    Config.MenuBlurEnabled = not (Config.MenuBlurEnabled == true)
+    UpdateSwitch(Config.MenuBlurEnabled == true, MenuBlurBg, MenuBlurKnob, "Blur")
+    if not Config.MenuBlurEnabled then
+        pcall(function()
+            if BlurEffect then BlurEffect.Size = 0 end
+        end)
+    elseif MenuOpen then
+        pcall(function()
+            if BlurEffect then
+                TweenService:Create(BlurEffect, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = 18}):Play()
+            end
+        end)
+    end
 end)
 
 HideWatermarkBtn.MouseButton1Click:Connect(function()
@@ -14061,6 +14785,7 @@ do
     ClrBtn.Size = UDim2.new(0, 22, 0, 22)
     ClrBtn.Position = UDim2.new(1, -24, 0.5, -11)
     ClrBtn.BackgroundColor3 = Theme.BgTertiary
+    ClrBtn.BackgroundTransparency = 1
     ClrBtn.BorderSizePixel = 0
     ClrBtn.Text = "x"
     ClrBtn.TextColor3 = Theme.Text
@@ -14613,6 +15338,12 @@ function ApplyLoadedConfig(data)
         if RefreshAllColorButtons then pcall(RefreshAllColorButtons) end
         if RefreshAllSliders then pcall(RefreshAllSliders) end
         if RefreshAllSliders then RefreshAllSliders() end
+        if RefreshAllSliderValueFonts then pcall(RefreshAllSliderValueFonts) end
+        task.defer(function()
+            pcall(function()
+                if RefreshAllSliderValueFonts then RefreshAllSliderValueFonts() end
+            end)
+        end)
         if ApplyBlurGradientFromConfig then pcall(ApplyBlurGradientFromConfig) end
         if UpdateWatermarkPosition then pcall(UpdateWatermarkPosition) end
         if LayoutWatermark then pcall(LayoutWatermark) end
@@ -14682,6 +15413,7 @@ function RefreshAllSwitches()
     local pairsList = {
         { Config.BoxEspEnabled, BoxEspBg, BoxEspKnob },
         { Config.EspTextOutlineEnabled, EspTextOutlineBg, EspTextOutlineKnob },
+        { Config.EspShadowEnabled, EspShadowBg, EspShadowKnob },
         { Config.HealthbarEspEnabled, HealthbarEspBg, HealthbarEspKnob },
         { Config.ChamsEnabled, ChamsBg, ChamsKnob },
         { Config.ChamsOutlineEnabled, ChamsOutlineBg, ChamsOutlineKnob },
@@ -14728,6 +15460,7 @@ function RefreshAllSwitches()
         { Config.ActiveListEnabled, ActiveListBg, ActiveListKnob },
         { Config.NotifyEnabled ~= false, NotifyToggleBg, NotifyToggleKnob },
         { Config.MenuSoundsEnabled == true, MenuSoundsBg, MenuSoundsKnob },
+        { Config.MenuBlurEnabled == true, MenuBlurBg, MenuBlurKnob },
         { Config.FakeFpsEnabled, FakeFpsBg, FakeFpsKnob },
         { Config.ChinaHatEnabled, HatBg, HatKnob },
         { Config.FakeLagEnabled, FakeLagBg, FakeLagKnob },
@@ -14750,6 +15483,7 @@ function RefreshAllSwitches()
         { Config.KillLightningEnabled, KillLightningBg, KillLightningKnob },
         { Config.KillLogsEnabled, KillLogsBg, KillLogsKnob },
         { Config.HitLogsEnabled, HitLogsBg, HitLogsKnob },
+        { Config.HitmarkerEnabled, HitmarkerBg, HitmarkerKnob },
         { Config.HitboxShow, HitboxShowBg, HitboxShowKnob },
         { Config.BulletTracersEnabled, BulletTracerBg, BulletTracerKnob },
         { Config.PenetrationEnabled, PenetrationBg, PenetrationKnob },
@@ -14772,6 +15506,7 @@ function RefreshAllSwitches()
         { Config.FovFillEnabled, FovFillBg, FovFillKnob },
         { Config.FovPulseEnabled, FovPulseBg, FovPulseKnob },
         { Config.TargetHudEnabled, TargetHudBg, TargetHudKnob },
+        { Config.TargetHudFollow, TargetHudFollowBg, TargetHudFollowKnob },
         { Config.TargetLineEnabled, TargetLineBg, TargetLineKnob },
         { Config.TargetLineVisibleCheck, TargetLineVisBg, TargetLineVisKnob },
         { Config.DarkModeEnabled, DarkModeBg, DarkModeKnob },
@@ -14797,9 +15532,7 @@ function RefreshAllSwitches()
         { Config.StrafeEnabled, StrafeBg, StrafeKnob },
         { Config.AutoShiftEnabled, AutoShiftBg, AutoShiftKnob },
         { Config.PeekAssistFillEnabled, PeekAssistFillBg, PeekAssistFillKnob },
-        { Config.BoxFillGradientEnabled, BoxFillBg, BoxFillKnob },
-        { Config.BoxOutlineGradient, BoxOutlineGradBg, BoxOutlineGradKnob },
-        { Config.BoxFillRotation, BoxFillRotBg, BoxFillRotKnob },
+        { Config.BoxFillEnabled, BoxFillBg, BoxFillKnob },
         { Config.SilentAimV2Enabled, SilentV2Bg, SilentV2Knob },
         { Config.SilentV2ShowFov, SilentV2FovBg, SilentV2FovKnob },
         { Config.SilentV2FovOutlineEnabled, SilentFovOutlineBg, SilentFovOutlineKnob },
@@ -16096,15 +16829,47 @@ local function AnxiumPlugin_NextLayout(parent)
     return n
 end
 
-local function AnxiumPlugin_MakeUI(pluginId, tabFrame)
+local function AnxiumPlugin_MakeUI(pluginId, tabFrame, ownedRoots)
     local UI = {}
+    ownedRoots = ownedRoots or {}
 
-    UI.Section = function(title)
+    local function AnxiumPlugin_MakeSection(title, side)
         local order = AnxiumPlugin_NextLayout(tabFrame)
         if CreateGroupPanel then
-            return CreateGroupPanel(tostring(title or "Section"), order, tabFrame)
+            local content = CreateGroupPanel(tostring(title or "Section"), order, tabFrame, side)
+            pcall(function()
+                local root = content
+                if content and content.Parent then
+                    local p1 = content.Parent
+                    if p1 and p1.Name and tostring(p1.Name):find("Group_", 1, true) == 1 then
+                        root = p1
+                    elseif p1 and p1.Name == "GroupCard" and p1.Parent then
+                        root = p1.Parent
+                    end
+                end
+                if root then
+                    ownedRoots[#ownedRoots + 1] = root
+                    if side ~= nil then
+                        pcall(function() root:SetAttribute("AnxiumCardSide", tostring(side)) end)
+                    end
+                end
+            end)
+            pcall(function()
+                if AnxiumRebalanceTabColumns then
+                    AnxiumRebalanceTabColumns(tabFrame)
+                end
+            end)
+            return content
         end
         return tabFrame
+    end
+
+    UI.Section = function(title, side)
+        return AnxiumPlugin_MakeSection(title, side)
+    end
+
+    UI.Card = function(title, side)
+        return AnxiumPlugin_MakeSection(title, side)
     end
 
     UI.Toggle = function(parent, name, default, callback, colorKey)
@@ -16305,6 +17070,41 @@ local function AnxiumPlugin_MakeUI(pluginId, tabFrame)
     return UI
 end
 
+local function AnxiumPlugin_ResolveTargetTab(def)
+    if type(def) ~= "table" then return nil, nil end
+    local raw = def.tab or def.targetTab or def.section or def.menu
+    if raw == nil or raw == "" then return nil, nil end
+    local key = string.lower(tostring(raw)):gsub("%s+", "")
+    local map = {
+        visuals = "Visuals",
+        visual = "Visuals",
+        esp = "Visuals",
+        combat = "Combat",
+        aim = "Combat",
+        movement = "Movement",
+        move = "Movement",
+        misc = "Movement",
+        settings = "Settings",
+        setting = "Settings",
+        configs = "Configs",
+        config = "Configs",
+        scripts = "Scripts",
+    }
+    local want = map[key] or tostring(raw)
+    if TabFrames and TabFrames[want] then
+        return want, TabFrames[want]
+    end
+    if type(TabFrames) == "table" then
+        local wantLow = string.lower(want)
+        for name, frame in pairs(TabFrames) do
+            if string.lower(tostring(name)) == wantLow then
+                return name, frame
+            end
+        end
+    end
+    return nil, nil
+end
+
 function AnxiumPluginAPI.RegisterScript(def)
     local function fail(msg)
         AnxiumPluginAPI._lastError = tostring(msg)
@@ -16330,30 +17130,45 @@ function AnxiumPluginAPI.RegisterScript(def)
         return fail("menu not ready")
     end
 
-    AnxiumPluginAPI._tabOrder = (AnxiumPluginAPI._tabOrder or 120) + 1
-    local tabName = name
-    local n = 1
-    while TabFrames[tabName] do
-        n = n + 1
-        tabName = name .. " " .. tostring(n)
+    local ownedRoots = {}
+    local ownsTab = true
+    local tabName = nil
+    local tabFrame = nil
+
+    local targetName, targetFrame = AnxiumPlugin_ResolveTargetTab(def)
+    if targetName and targetFrame then
+        ownsTab = false
+        tabName = targetName
+        tabFrame = targetFrame
+    else
+        AnxiumPluginAPI._tabOrder = (AnxiumPluginAPI._tabOrder or 120) + 1
+        tabName = name
+        local n = 1
+        while TabFrames[tabName] do
+            n = n + 1
+            tabName = name .. " " .. tostring(n)
+        end
+
+        if Cache and Cache.TabIconDefs then
+            Cache.TabIconDefs[tabName] = tostring(def.icon or "rbxassetid://79541605299928")
+        end
+
+        tabFrame = CreateSidebarTab(tabName, AnxiumPluginAPI._tabOrder)
+        if not tabFrame then
+            return fail("failed to create tab")
+        end
+        ownsTab = true
     end
 
-    if Cache and Cache.TabIconDefs then
-        Cache.TabIconDefs[tabName] = tostring(def.icon or "rbxassetid://79541605299928")
-    end
-
-    local tabFrame = CreateSidebarTab(tabName, AnxiumPluginAPI._tabOrder)
-    if not tabFrame then
-        return fail("failed to create tab")
-    end
-
-    local UI = AnxiumPlugin_MakeUI(id, tabFrame)
+    local UI = AnxiumPlugin_MakeUI(id, tabFrame, ownedRoots)
     local pluginBinds = {}
 
     local API = {
         Id = id,
         TabName = tabName,
         Tab = tabFrame,
+        OwnsTab = ownsTab,
+        TargetTab = (not ownsTab) and tabName or nil,
         UI = UI,
         Theme = Theme,
         Notify = function(title, msg)
@@ -16449,13 +17264,21 @@ function AnxiumPluginAPI.RegisterScript(def)
         local okBuild, errBuild = pcall(def.buildUI, tabFrame, UI, API)
         if not okBuild then
             pcall(function()
-                if TabButtons and TabButtons[tabName] then
-                    TabButtons[tabName]:Destroy()
-                    TabButtons[tabName] = nil
-                end
-                if TabFrames and TabFrames[tabName] then
-                    TabFrames[tabName]:Destroy()
-                    TabFrames[tabName] = nil
+                if ownsTab then
+                    if TabButtons and TabButtons[tabName] then
+                        TabButtons[tabName]:Destroy()
+                        TabButtons[tabName] = nil
+                    end
+                    if TabFrames and TabFrames[tabName] then
+                        TabFrames[tabName]:Destroy()
+                        TabFrames[tabName] = nil
+                    end
+                else
+                    for _, root in ipairs(ownedRoots or {}) do
+                        pcall(function()
+                            if root and root.Parent then root:Destroy() end
+                        end)
+                    end
                 end
             end)
             return fail("buildUI error: " .. tostring(errBuild))
@@ -16503,6 +17326,8 @@ function AnxiumPluginAPI.RegisterScript(def)
         author = author,
         tabName = tabName,
         tab = tabFrame,
+        ownsTab = ownsTab == true,
+        ownedRoots = ownedRoots,
         def = def,
         binds = pluginBinds,
         bindRestores = pluginBinds._restore,
@@ -16524,8 +17349,14 @@ function AnxiumPluginAPI.RegisterScript(def)
     end
 
     AnxiumPluginAPI._lastError = nil
+    pcall(function()
+        if not ownsTab and AnxiumRebalanceAllColumns then
+            AnxiumRebalanceAllColumns()
+        end
+    end)
     if Notify then
-        Notify("Script", "Loaded: " .. name)
+        local where = ownsTab and ("tab " .. tostring(tabName)) or ("section " .. tostring(tabName))
+        Notify("Script", "Loaded: " .. name .. " (" .. where .. ")")
     end
     return true, tabName
 end
@@ -16572,19 +17403,32 @@ function AnxiumPluginAPI.UnloadScript(id)
     if UpdateActiveList then pcall(UpdateActiveList) end
     local tabName = rec.tabName
     pcall(function()
-        if CurrentTab == tabName and SwitchTab then
-            SwitchTab("Scripts")
-        end
-        if TabButtons and TabButtons[tabName] then
-            TabButtons[tabName]:Destroy()
-            TabButtons[tabName] = nil
-        end
-        if TabFrames and TabFrames[tabName] then
-            TabFrames[tabName]:Destroy()
-            TabFrames[tabName] = nil
-        end
-        if Cache and Cache.TabIconDefs then
-            Cache.TabIconDefs[tabName] = nil
+        if rec.ownsTab == true then
+            if CurrentTab == tabName and SwitchTab then
+                SwitchTab("Scripts")
+            end
+            if TabButtons and TabButtons[tabName] then
+                TabButtons[tabName]:Destroy()
+                TabButtons[tabName] = nil
+            end
+            if TabFrames and TabFrames[tabName] then
+                TabFrames[tabName]:Destroy()
+                TabFrames[tabName] = nil
+            end
+            if Cache and Cache.TabIconDefs then
+                Cache.TabIconDefs[tabName] = nil
+            end
+        else
+            for _, root in ipairs(rec.ownedRoots or {}) do
+                pcall(function()
+                    if root and root.Parent then
+                        root:Destroy()
+                    end
+                end)
+            end
+            pcall(function()
+                if AnxiumRebalanceAllColumns then AnxiumRebalanceAllColumns() end
+            end)
         end
     end)
     AnxiumPluginAPI.Plugins[id] = nil
@@ -16621,7 +17465,7 @@ function AnxiumPlugin_PublishEnv()
         IsLoaded = function(...)
             return AnxiumPluginAPI.IsLoaded(...)
         end,
-        Version = (Config and Config.Version) or "1.0.1",
+        Version = AnxiumActualVersion,
         Notify = function(a, b)
             if Notify then
                 Notify(tostring(a or "Script"), tostring(b or ""))
@@ -17733,7 +18577,11 @@ function SetMenuOpen(open)
         local menuTrans = math.clamp(tonumber(Config.MenuTransparency) or 0, 0, 0.95)
         PlayMenuTween(MainFrame, fadeIn, {GroupTransparency = menuTrans})
         pcall(function() AnxiumMenuBorder_Tween(true, fadeIn, PlayMenuTween) end)
-        PlayMenuTween(BlurEffect, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = 18})
+        if Config.MenuBlurEnabled == true then
+            PlayMenuTween(BlurEffect, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = 18})
+        else
+            pcall(function() BlurEffect.Size = 0 end)
+        end
         if Config.BlurGradientEnabled then
             PlayMenuTween(BlurGradientOverlay, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = (Config.BlurGradientTransparency or 0.28)})
         end
@@ -18084,7 +18932,7 @@ ApplyEspToPlayer = function(targetPlayer)
                 nameText.Outline = Config.EspTextOutlineEnabled == true
                 nameText.OutlineColor = Config.Color_EspTextOutline or Color3.fromRGB(0, 0, 0)
                 nameText.Size = 14
-                nameText.Font = Cache.DrawingFontIndex or 2
+                nameText.Font = GetEspDrawingFontIndex()
                 nameText.Color = GetEspColorForPlayer(targetPlayer, Config.Color_NameEsp or Theme.Accent)
                 nameText.Transparency = 1
                 nameText.Visible = false
@@ -18551,7 +19399,14 @@ function AntiAim_Update(dt)
         local ms = math.clamp(tonumber(Config.AntiAimRandomPitchMs) or 120, 20, 2000)
         local nextT = Cache.AntiAimRandPitchNext or 0
         if nowT >= nextT then
-            Cache.AntiAimRandPitchVal = (math.random() * 150) - 75
+            local a = tonumber(Config.AntiAimRandomPitchMin)
+            local b = tonumber(Config.AntiAimRandomPitchMax)
+            if a == nil then a = -75 end
+            if b == nil then b = 75 end
+            if a > b then a, b = b, a end
+            a = math.clamp(a, -75, 75)
+            b = math.clamp(b, -75, 75)
+            Cache.AntiAimRandPitchVal = a + math.random() * (b - a)
             local jitter = ms * (0.7 + math.random() * 0.6)
             Cache.AntiAimRandPitchNext = nowT + (jitter / 1000)
         end
@@ -18588,7 +19443,20 @@ function AntiAim_Update(dt)
         local ms = math.clamp(tonumber(Config.AntiAimRandomYawMs) or 120, 20, 2000)
         local nextT = Cache.AntiAimRandYawNext or 0
         if nowT >= nextT then
-            Cache.AntiAimRandYawVal = (math.random() * 360) - 180
+            local a = tonumber(Config.AntiAimRandomYawMin)
+            local b = tonumber(Config.AntiAimRandomYawMax)
+            if a == nil then a = -45 end
+            if b == nil then b = 45 end
+            if a > b then a, b = b, a end
+            a = math.clamp(a, -180, 180)
+            b = math.clamp(b, -180, 180)
+            local baseYaw = tonumber(Config.AntiAimYaw)
+            if baseYaw == nil then baseYaw = 180 end
+            local off = a + math.random() * (b - a)
+            local v = baseYaw + off
+            while v > 180 do v = v - 360 end
+            while v < -180 do v = v + 360 end
+            Cache.AntiAimRandYawVal = v
             local jitter = ms * (0.7 + math.random() * 0.6)
             Cache.AntiAimRandYawNext = nowT + (jitter / 1000)
         end
@@ -19829,6 +20697,15 @@ function NameEsp_DestroyBill(player)
             if data.weaponLabel and data.weaponLabel.Parent then
                 data.weaponLabel:Destroy()
             end
+            if data.labelShadow and data.labelShadow.Parent then
+                data.labelShadow:Destroy()
+            end
+            if data.distShadow and data.distShadow.Parent then
+                data.distShadow:Destroy()
+            end
+            if data.weaponShadow and data.weaponShadow.Parent then
+                data.weaponShadow:Destroy()
+            end
             if data.draw and data.draw.Remove then data.draw:Remove() end
         end)
         Cache.EspNameBills[player] = nil
@@ -19970,7 +20847,7 @@ function Healthbar_Ensure(player)
         if face then
             text.FontFace = face
         else
-            text.Font = Enum.Font.Code
+            text.FontFace = Font.fromName("Consolas", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
         end
     end)
     data = {
@@ -20278,7 +21155,10 @@ function NameEsp_EnsureBill(player, adornee)
     wpnLbl.Visible = false
     wpnLbl.Parent = sg
     local icon = NameEsp_CreateIcon(player, sg)
-    data = { label = lbl, icon = icon, distLabel = distLbl, distGrad = distGrad, weaponLabel = wpnLbl, grad = grad, screen = true, player = player }
+    local labelShadow = EspShadow_Create(lbl, sg)
+    local distShadow = EspShadow_Create(distLbl, sg)
+    local weaponShadow = EspShadow_Create(wpnLbl, sg)
+    data = { label = lbl, icon = icon, distLabel = distLbl, distGrad = distGrad, weaponLabel = wpnLbl, grad = grad, screen = true, player = player, labelShadow = labelShadow, distShadow = distShadow, weaponShadow = weaponShadow }
     Cache.EspNameBills[player] = data
     return data
 end
@@ -20478,10 +21358,32 @@ RunService.RenderStepped:Connect(function(dt)
     local orbitTargetHrp = nil
     if Config.TargetHudEnabled and currentTarget and currentTarget.Character then
         local targetChar = currentTarget.Character
-        local targetHrp = targetChar:FindFirstChild("HumanoidRootPart")
+        local targetHrp = targetChar:FindFirstChild("HumanoidRootPart") or targetChar:FindFirstChild("Torso") or targetChar.PrimaryPart
         local targetHum = targetChar:FindFirstChildOfClass("Humanoid")
 
-        if targetHrp and targetHum and targetHum.Health > 0 then
+        local hp, maxHp, dead = 0, 100, true
+        if ResolvePlayerHealth then
+            hp, maxHp, dead = ResolvePlayerHealth(targetChar, targetHum, currentTarget)
+        elseif targetHum then
+            hp = tonumber(targetHum.Health) or 0
+            maxHp = tonumber(targetHum.MaxHealth) or 100
+            dead = hp <= 0
+        end
+        if Cache.LastKnownHP and Cache.LastKnownHP[currentTarget] ~= nil then
+            local cached = tonumber(Cache.LastKnownHP[currentTarget])
+            if cached ~= nil then
+                if dead and cached > 0 then
+                    hp = cached
+                    dead = hp <= 0
+                elseif not dead then
+                    hp = cached
+                end
+            end
+        end
+        if maxHp <= 0 then maxHp = 100 end
+        hp = math.clamp(tonumber(hp) or 0, 0, maxHp)
+
+        if targetHrp and not dead and hp > 0 then
             orbitTargetHrp = targetHrp
             ShowTargetHud()
 
@@ -20498,9 +21400,6 @@ RunService.RenderStepped:Connect(function(dt)
 
             TargetNameLabel.Text = currentTarget.DisplayName or currentTarget.Name
 
-            local hp = math.clamp(targetHum.Health, 0, targetHum.MaxHealth)
-            local maxHp = math.max(targetHum.MaxHealth, 1)
-
             TargetHealthFill.Size = UDim2.new(hp / maxHp, 0, 1, 0)
             TargetHealthFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
             local hudCol = Config.Color_TargetHud or Color3.fromRGB(180, 140, 255)
@@ -20508,11 +21407,53 @@ RunService.RenderStepped:Connect(function(dt)
                 Cache._targetHudGradCol = hudCol
                 if ApplyTargetHudColor then ApplyTargetHudColor(hudCol) end
             end
-            if AvatarStroke then AvatarStroke.Color = hudCol end
-            if TargetHudStroke then TargetHudStroke.Color = hudCol end
+            if AvatarStroke then AvatarStroke.Color = Color3.fromRGB(68, 68, 68) end
 
             local distStuds = myHrp and (targetHrp.Position - myHrp.Position).Magnitude or 0
             TargetInfoLabel.Text = math.floor(hp) .. " / " .. math.floor(maxHp) .. "  -  " .. math.floor(distStuds * 0.28) .. "m"
+
+            if Config.TargetHudFollow and TargetHudFrame then
+                local cam = Workspace.CurrentCamera
+                if cam and targetHrp then
+                    local sp, onScreen = cam:WorldToViewportPoint(targetHrp.Position)
+                    if onScreen and sp.Z > 0 then
+                        local hudW = TargetHudFrame.AbsoluteSize.X
+                        local hudH = TargetHudFrame.AbsoluteSize.Y
+                        if hudW < 10 then hudW = 240 end
+                        if hudH < 10 then hudH = 78 end
+                        local vp = cam.ViewportSize
+                        local offsetX, offsetY = 28, -hudH * 0.5
+                        local goalX = math.clamp(sp.X + offsetX, 8, math.max(8, vp.X - hudW - 8))
+                        local goalY = math.clamp(sp.Y + offsetY, 8, math.max(8, vp.Y - hudH - 8))
+                        local smooth = Cache.TargetHudFollowPos
+                        if not smooth then
+                            smooth = Vector2.new(goalX, goalY)
+                            Cache.TargetHudFollowPos = smooth
+                        end
+                        local frameDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
+                        local speed = 5.5
+                        local alpha = 1 - math.exp(-speed * frameDt)
+                        local dx, dy = goalX - smooth.X, goalY - smooth.Y
+                        local dist = math.sqrt(dx * dx + dy * dy)
+                        if dist < 1.25 then
+                            alpha = alpha * 0.35
+                        elseif dist < 4 then
+                            alpha = alpha * 0.65
+                        end
+                        smooth = Vector2.new(
+                            smooth.X + dx * alpha,
+                            smooth.Y + dy * alpha
+                        )
+                        Cache.TargetHudFollowPos = smooth
+                        TargetHudFrame.Position = UDim2.fromOffset(
+                            math.floor(smooth.X + 0.5),
+                            math.floor(smooth.Y + 0.5)
+                        )
+                    end
+                end
+            else
+                Cache.TargetHudFollowPos = nil
+            end
         else
             HideTargetHud()
             Cache.TargetHudLastUserId = nil
@@ -20798,114 +21739,33 @@ RunService.RenderStepped:Connect(function(dt)
                     end
                 end
 
-                local function drawGradientFill()
-                    if not Config.BoxFillGradientEnabled then
-                        if boxData.Gradients then
-                            for _, g in pairs(boxData.Gradients) do if g then g.Visible = false end end
-                        end
+                local function drawSolidFill()
+                    if not Config.BoxFillEnabled then
                         if boxData.Fill then boxData.Fill.Visible = false end
-                        return
-                    end
-                    local colorA = col
-                    local colorB = fillCol or col
-                    if typeof(colorA) ~= "Color3" then colorA = Config.Color_BoxEsp or Theme.Accent end
-                    if typeof(colorB) ~= "Color3" then colorB = Config.Color_BoxEspFill or colorA end
-                    local x, y, w, h = boxPos.X, boxPos.Y, width, height
-                    if w < 2 or h < 2 then
                         if boxData.Gradients then
                             for _, g in pairs(boxData.Gradients) do if g then g.Visible = false end end
                         end
-                        return
-                    end
-                    local angle = math.pi * 0.5
-                    if Config.BoxFillRotation then
-                        angle = (tick() * (Config.BoxFillRotationSpeed or 2)) % (math.pi * 2)
-                    end
-                    local dx, dy = math.cos(angle), math.sin(angle)
-                    local cx, cy = x + w * 0.5, y + h * 0.5
-                    local maxDot = math.max((math.abs(dx) * w + math.abs(dy) * h) * 0.5, 1)
-                    local lines = boxData.Gradients or {}
-                    local nLines = #lines
-                    if nLines < 1 then
-                        if boxData.Fill then
-                            boxData.Fill.Visible = true
-                            boxData.Fill.Color = colorA:Lerp(colorB, 0.5)
-                            boxData.Fill.Transparency = 0.75
+                        if boxData.OutlineGrad then
+                            for _, g in pairs(boxData.OutlineGrad) do if g then g.Visible = false end end
                         end
                         return
                     end
-                    local maxRows = nLines
-                    if (#(CachedPlayerList or {}) > 20) then
-                        maxRows = math.min(nLines, 24)
+                    if boxData.Gradients then
+                        for _, g in pairs(boxData.Gradients) do if g then g.Visible = false end end
                     end
-                    local targetRows = math.clamp(math.floor(h * 0.85), 8, maxRows)
-                    if targetRows < 1 then targetRows = 1 end
-                    local rowH = h / targetRows
-                    for i = 1, targetRows do
-                        local py = y + (i - 0.5) * rowH
-                        local t = (i - 1) / math.max(targetRows - 1, 1)
-                        local dotL = ((x - cx) * dx + (py - cy) * dy) / maxDot
-                        local dotR = ((x + w - cx) * dx + (py - cy) * dy) / maxDot
-                        local tL = math.clamp(dotL * 0.5 + 0.5, 0, 1)
-                        local tR = math.clamp(dotR * 0.5 + 0.5, 0, 1)
-                        local tBlend = (tL + tR) * 0.5
-                        tBlend = tBlend * 0.65 + t * 0.35
-                        local line = lines[i]
-                        if line then
-                            line.Color = colorA:Lerp(colorB, tBlend)
-                            line.Thickness = math.clamp(rowH + 1.1, 2, 6)
-                            line.Transparency = 0.18
-                            line.From = Vector2.new(x + 0.5, py)
-                            line.To = Vector2.new(x + w - 0.5, py)
-                            line.Visible = true
-                        end
+                    if boxData.OutlineGrad then
+                        for _, g in pairs(boxData.OutlineGrad) do if g then g.Visible = false end end
                     end
-                    for i = targetRows + 1, nLines do
-                        if lines[i] then lines[i].Visible = false end
-                    end
-                    if boxData.Fill then boxData.Fill.Visible = false end
-
-                    local og = boxData.OutlineGrad
-                    if og and Config.BoxOutlineGradient ~= false and Config.BoxEspEnabled then
-                        local colorA = col
-                        local colorB = fillCol
-                        local x, y, w, h = minX, minY, width, height
-                        local rotOff = 0
-                        if Config.BoxFillRotation then
-                            rotOff = ((tick() * (Config.BoxFillRotationSpeed or 2) * 0.15) % 1)
-                        end
-                        local GRAD_STEPS = 4
-                        local sides = {
-                            {x, y, x + w, y},
-                            {x + w, y, x + w, y + h},
-                            {x + w, y + h, x, y + h},
-                            {x, y + h, x, y},
-                        }
-                        local idx = 0
-                        for si = 1, 4 do
-                            local s = sides[si]
-                            local x1, y1, x2, y2 = s[1], s[2], s[3], s[4]
-                            for step = 0, GRAD_STEPS - 1 do
-                                idx = idx + 1
-                                local tA = step / GRAD_STEPS
-                                local tB = (step + 1) / GRAD_STEPS
-                                local tMid = (((si - 1) / 4) + (tA / 4) + rotOff) % 1
-                                local line = og[idx]
-                                if line then
-                                    line.From = Vector2.new(x1 + (x2 - x1) * tA, y1 + (y2 - y1) * tA)
-                                    line.To = Vector2.new(x1 + (x2 - x1) * tB, y1 + (y2 - y1) * tB)
-                                    line.Color = colorA:Lerp(colorB, tMid)
-                                    line.Thickness = 1.5
-                                    line.Visible = true
-                                end
-                            end
-                        end
-                        for i = idx + 1, #og do if og[i] then og[i].Visible = false end end
-                        
-                        if boxData.Outline then boxData.Outline.Visible = false end
-                        if boxData.Box then boxData.Box.Visible = false end
-                    elseif og then
-                        for _, ln in pairs(og) do if ln then ln.Visible = false end end
+                    local fcol = fillCol or Config.Color_BoxEspFill or Color3.fromRGB(120, 90, 200)
+                    if typeof(fcol) ~= "Color3" then fcol = Color3.fromRGB(120, 90, 200) end
+                    local trans = math.clamp(tonumber(Config.BoxFillTransparency) or 0.55, 0, 1)
+                    if boxData.Fill then
+                        boxData.Fill.Visible = true
+                        boxData.Fill.Color = fcol
+                        boxData.Fill.Transparency = trans
+                        boxData.Fill.Filled = true
+                        boxData.Fill.Position = boxPos
+                        boxData.Fill.Size = Vector2.new(width, height)
                     end
                 end
 
@@ -20926,10 +21786,8 @@ RunService.RenderStepped:Connect(function(dt)
                     edge(6, Vector2.new(x1, y2), Vector2.new(x1, y2 - cornerLen))
                     edge(7, Vector2.new(x2, y2), Vector2.new(x2 - cornerLen, y2))
                     edge(8, Vector2.new(x2, y2), Vector2.new(x2, y2 - cornerLen))
-                    drawGradientFill()
-
+                    drawSolidFill()
                 else
-                    
                     hideAllBox()
                     local outlineCol = Color3.new(
                         math.clamp(col.R * 0.22, 0, 1),
@@ -20950,7 +21808,7 @@ RunService.RenderStepped:Connect(function(dt)
                         boxData.Box.Thickness = 1.4
                         boxData.Box.Visible = true
                     end
-                    drawGradientFill()
+                    drawSolidFill()
                 end
             else
                 if boxData then
@@ -21820,6 +22678,25 @@ if Config.NameEspEnabled or Config.DistanceEspEnabled or Config.WeaponEspEnabled
                     elseif wpnLbl then
                         wpnLbl.Visible = false
                     end
+                    if not data.labelShadow or not data.labelShadow.Parent then
+                        local sg = NameEsp_GetScreenGui and NameEsp_GetScreenGui()
+                        if sg and data.label then
+                            data.labelShadow = EspShadow_Create(data.label, sg)
+                        end
+                    end
+                    if data.distLabel and (not data.distShadow or not data.distShadow.Parent) then
+                        local sg = NameEsp_GetScreenGui and NameEsp_GetScreenGui()
+                        if sg then
+                            data.distShadow = EspShadow_Create(data.distLabel, sg)
+                        end
+                    end
+                    if data.weaponLabel and (not data.weaponShadow or not data.weaponShadow.Parent) then
+                        local sg = NameEsp_GetScreenGui and NameEsp_GetScreenGui()
+                        if sg then
+                            data.weaponShadow = EspShadow_Create(data.weaponLabel, sg)
+                        end
+                    end
+                    EspShadow_SyncData(data)
                 end)
             end
         end
@@ -22511,16 +23388,8 @@ TeamDistEspBtn.MouseButton1Click:Connect(function()
 end)
 
 BoxFillBtn.MouseButton1Click:Connect(function()
-    Config.BoxFillGradientEnabled = not Config.BoxFillGradientEnabled
-    UpdateSwitch(Config.BoxFillGradientEnabled, BoxFillBg, BoxFillKnob, "Box Fill Gradient")
-end)
-BoxOutlineGradBtn.MouseButton1Click:Connect(function()
-    Config.BoxOutlineGradient = not Config.BoxOutlineGradient
-    UpdateSwitch(Config.BoxOutlineGradient, BoxOutlineGradBg, BoxOutlineGradKnob, "Box Outline Gradient")
-end)
-BoxFillRotBtn.MouseButton1Click:Connect(function()
-    Config.BoxFillRotation = not Config.BoxFillRotation
-    UpdateSwitch(Config.BoxFillRotation, BoxFillRotBg, BoxFillRotKnob, "Fill Rotation")
+    Config.BoxFillEnabled = not Config.BoxFillEnabled
+    UpdateSwitch(Config.BoxFillEnabled, BoxFillBg, BoxFillKnob, "Box Fill")
 end)
 
 HealthbarEspBtn.MouseButton1Click:Connect(function()
@@ -22937,6 +23806,10 @@ TargetHudBtn.MouseButton1Click:Connect(function()
     UpdateSwitch(Config.TargetHudEnabled, TargetHudBg, TargetHudKnob, "Target HUD")
     if not Config.TargetHudEnabled then HideTargetHud() end
 end)
+TargetHudFollowBtn.MouseButton1Click:Connect(function()
+    Config.TargetHudFollow = not Config.TargetHudFollow
+    UpdateSwitch(Config.TargetHudFollow, TargetHudFollowBg, TargetHudFollowKnob, "Target Follow")
+end)
 
 TriggerbotBtn.MouseButton1Click:Connect(function()
     Config.TriggerbotEnabled = not Config.TriggerbotEnabled
@@ -23094,6 +23967,10 @@ end)
 HitLogsBtn.MouseButton1Click:Connect(function()
     Config.HitLogsEnabled = not Config.HitLogsEnabled
     UpdateSwitch(Config.HitLogsEnabled, HitLogsBg, HitLogsKnob, "Hit Logs")
+end)
+HitmarkerBtn.MouseButton1Click:Connect(function()
+    Config.HitmarkerEnabled = not Config.HitmarkerEnabled
+    UpdateSwitch(Config.HitmarkerEnabled, HitmarkerBg, HitmarkerKnob, "Hitmarker")
 end)
 KillFlashBtn.MouseButton1Click:Connect(function()
     Config.KillFlashEnabled = not Config.KillFlashEnabled
@@ -24302,7 +25179,7 @@ function SpawnDamageNumber(worldPos, amount)
         if ApplyEspNameFontToLabel then
             ApplyEspNameFontToLabel(lbl, 18)
         else
-            lbl.Font = Enum.Font.Code
+            lbl.FontFace = Font.fromName("Consolas", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
             lbl.TextSize = 18
         end
     end)
@@ -24478,8 +25355,22 @@ function OnPlayerTookDamage(player, char, prevHp, newHp, maxHp)
         end
     end
 
+    if not isMineHit then
+        local mouseDown = false
+        pcall(function()
+            mouseDown = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+        end)
+        if mouseDown and (now - (cache.LastShotTime or 0)) <= 1.5 then
+            isMineHit = true
+        elseif (now - (cache.LastShotTime or 0)) <= 0.75 then
+            isMineHit = true
+        end
+    end
     if cfg.HitSoundEnabled and isMineHit and PlayHitSound then
         pcall(PlayHitSound)
+    end
+    if isMineHit and cfg.HitmarkerEnabled then
+        pcall(ShowHitmarker)
     end
 
     cache.RecentDamageTargets = cache.RecentDamageTargets or {}
@@ -24743,7 +25634,8 @@ if not Cache._UniversalCombatPoll then
                 local cache = GetCache() or Cache
                 if not cfg or not cache then return end
                 if not (cfg.CustomFireSoundEnabled or cfg.KillLogsEnabled or cfg.DamageNumbersEnabled or cfg.KillFlashEnabled
-                    or cfg.HitSoundEnabled or cfg.HitLogsEnabled or cfg.HealthbarEspEnabled) then
+                    or cfg.HitSoundEnabled or cfg.HitLogsEnabled or cfg.HealthbarEspEnabled
+                    or cfg.TargetHudEnabled or cfg.HitmarkerEnabled) then
                     return
                 end
                 for _, player in ipairs(CachedPlayerList or Players:GetPlayers()) do
@@ -26265,7 +27157,7 @@ function ShowKillLog(killerName, victimName)
         l.Parent = textHolder
         pcall(function()
             l:SetAttribute("AnxiumLockFont", true)
-            l.Font = SelectedFont or Enum.Font.Ubuntu
+            l.Font = SelectedFont
             l.TextStrokeTransparency = 1
             l.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
         end)
@@ -26277,6 +27169,148 @@ function ShowKillLog(killerName, victimName)
     pcall(function()
         AnxiumLog_AttachLifeBar(card, 3.0, accent)
         AnxiumLog_PlayAppear(card)
+    end)
+end
+
+function ShowHitmarker()
+    if not Config or Config.HitmarkerEnabled ~= true then return end
+    local size = math.clamp(tonumber(Config.HitmarkerSize) or 7, 3, 16)
+    local gap = math.clamp(tonumber(Config.HitmarkerGap) or 3, 0, 10)
+    local thick = math.clamp(tonumber(Config.HitmarkerThickness) or 1.4, 1, 4)
+    local col = Config.Color_Hitmarker or Color3.fromRGB(255, 255, 255)
+    local life = math.clamp(tonumber(Config.HitmarkerDuration) or 0.28, 0.08, 1.2)
+
+    Cache.HitmarkerToken = (Cache.HitmarkerToken or 0) + 1
+    local token = Cache.HitmarkerToken
+
+    if Cache.HitmarkerLines then
+        for _, ln in ipairs(Cache.HitmarkerLines) do
+            pcall(function()
+                if ln then
+                    if ln.Remove then ln:Remove()
+                    elseif ln.Destroy then ln:Destroy() end
+                end
+            end)
+        end
+    end
+    Cache.HitmarkerLines = {}
+
+    local gui = Cache.HitmarkerGui
+    if not gui or not gui.Parent then
+        gui = Instance.new("ScreenGui")
+        gui.Name = "AnxiumHitmarkerGui"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = true
+        gui.DisplayOrder = 200
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        pcall(function() gui.Parent = CoreGui end)
+        if not gui.Parent then
+            pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end)
+        end
+        Cache.HitmarkerGui = gui
+    end
+    for _, ch in ipairs(gui:GetChildren()) do
+        pcall(function() ch:Destroy() end)
+    end
+
+    local holder = Instance.new("Frame")
+    holder.Name = "Hitmarker"
+    holder.BackgroundTransparency = 1
+    holder.BorderSizePixel = 0
+    holder.AnchorPoint = Vector2.new(0.5, 0.5)
+    holder.Position = UDim2.fromScale(0.5, 0.5)
+    holder.Size = UDim2.fromOffset((size + gap) * 2 + 4, (size + gap) * 2 + 4)
+    holder.ZIndex = 200
+    holder.Parent = gui
+
+    local th = math.max(1, math.floor(thick + 0.5))
+    local function mkDiagSeg(angleDeg)
+        local ang = math.rad(angleDeg)
+        local c, s = math.cos(ang), math.sin(ang)
+        local mid = gap + size * 0.5
+        local f = Instance.new("Frame")
+        f.BackgroundColor3 = col
+        f.BackgroundTransparency = 0
+        f.BorderSizePixel = 0
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.Size = UDim2.fromOffset(size, th)
+        f.Position = UDim2.new(0.5, c * mid, 0.5, s * mid)
+        f.Rotation = angleDeg
+        f.ZIndex = 201
+        f.Parent = holder
+        Cache.HitmarkerLines[#Cache.HitmarkerLines + 1] = f
+        return f
+    end
+    mkDiagSeg(45)
+    mkDiagSeg(135)
+    mkDiagSeg(225)
+    mkDiagSeg(315)
+
+    local DrawLib = Drawing or (getfenv and getfenv().Drawing) or rawget(_G, "Drawing")
+    if type(DrawLib) == "table" and DrawLib.new then
+        local cam = Workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+        local cx, cy = vp.X * 0.5, vp.Y * 0.5
+        local function mkDraw(from, to)
+            local ok, ln = pcall(function()
+                local l = DrawLib.new("Line")
+                l.From = from
+                l.To = to
+                l.Color = col
+                l.Thickness = thick
+                l.Transparency = 0
+                l.Visible = true
+                if l.ZIndex ~= nil then l.ZIndex = 200 end
+                return l
+            end)
+            if ok and ln then
+                Cache.HitmarkerLines[#Cache.HitmarkerLines + 1] = ln
+            end
+        end
+        for _, ang in ipairs({ math.rad(45), math.rad(135), math.rad(225), math.rad(315) }) do
+            local c, s = math.cos(ang), math.sin(ang)
+            local x1, y1 = cx + c * gap, cy + s * gap
+            local x2, y2 = cx + c * (gap + size), cy + s * (gap + size)
+            mkDraw(Vector2.new(x1, y1), Vector2.new(x2, y2))
+        end
+    end
+
+    task.spawn(function()
+        local t0 = tick()
+        while Cache.HitmarkerToken == token do
+            local a = (tick() - t0) / life
+            if a >= 1 then break end
+            local fade = (a > 0.4) and math.clamp((a - 0.4) / 0.6, 0, 1) or 0
+            for _, ln in ipairs(Cache.HitmarkerLines or {}) do
+                pcall(function()
+                    if typeof(ln) == "Instance" and ln:IsA("Frame") then
+                        ln.BackgroundTransparency = fade
+                        ln.BackgroundColor3 = col
+                    elseif ln then
+                        ln.Transparency = fade
+                        ln.Color = col
+                    end
+                end)
+            end
+            if holder and holder.Parent then
+                holder.Visible = true
+            end
+            RunService.RenderStepped:Wait()
+        end
+        if Cache.HitmarkerToken == token then
+            for _, ln in ipairs(Cache.HitmarkerLines or {}) do
+                pcall(function()
+                    if ln then
+                        if ln.Remove then ln:Remove()
+                        elseif ln.Destroy then ln:Destroy() end
+                    end
+                end)
+            end
+            Cache.HitmarkerLines = nil
+            if holder and holder.Parent then
+                pcall(function() holder:Destroy() end)
+            end
+        end
     end)
 end
 
@@ -26337,7 +27371,7 @@ function ShowHitLog(victimName, bodyPart, damage)
         l.Parent = textHolder
         pcall(function()
             l:SetAttribute("AnxiumLockFont", true)
-            l.Font = SelectedFont or Enum.Font.Ubuntu
+            l.Font = SelectedFont
             l.TextStrokeTransparency = 1
             l.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
         end)
@@ -26750,7 +27784,7 @@ pcall(function()
         AimWallCheck = { AimWallBg, AimWallKnob },
         TriggerbotEnabled = { TriggerbotBg, TriggerbotKnob },
         BoxEspEnabled = { BoxEspBg, BoxEspKnob },
-        BoxFillGradientEnabled = { BoxFillBg, BoxFillKnob },
+        BoxFillEnabled = { BoxFillBg, BoxFillKnob },
         ChamsEnabled = { ChamsBg, ChamsKnob },
         NameEspEnabled = { NameEspBg, NameEspKnob },
         IconEspEnabled = { IconEspBg, IconEspKnob },
@@ -26783,6 +27817,7 @@ pcall(function()
         AntiAimEnabled = { AntiAimBg, AntiAimKnob },
         AntiAimResolveEnabled = { AntiAimResolveBg, AntiAimResolveKnob },
         TargetHudEnabled = { TargetHudBg, TargetHudKnob },
+        TargetHudFollow = { TargetHudFollowBg, TargetHudFollowKnob },
         TargetLineEnabled = { TargetLineBg, TargetLineKnob },
         TargetLineVisibleCheck = { TargetLineVisBg, TargetLineVisKnob },
         FogEnabled = { FogBg, FogKnob },
@@ -26860,7 +27895,12 @@ pcall(function()
         Config.TargetHudEnabled = not Config.TargetHudEnabled
         UpdateSwitch(Config.TargetHudEnabled, TargetHudBg, TargetHudKnob, "Target HUD")
     end)
-    _reg("SpinEnabled", function()
+_reg("TargetHudFollow", function()
+        Config.TargetHudFollow = not Config.TargetHudFollow
+        UpdateSwitch(Config.TargetHudFollow, TargetHudFollowBg, TargetHudFollowKnob, "Target Follow")
+        if SyncActiveList then SyncActiveList() end
+    end)
+        _reg("SpinEnabled", function()
         Config.SpinEnabled = not Config.SpinEnabled
         UpdateSwitch(Config.SpinEnabled, SpinBg, SpinKnob, "SpinBot")
     end)
@@ -26878,9 +27918,9 @@ pcall(function()
         Config.BoxEspEnabled = not Config.BoxEspEnabled
         UpdateSwitch(Config.BoxEspEnabled, BoxEspBg, BoxEspKnob, "2D Box ESP")
     end)
-    _reg("BoxFillGradientEnabled", function()
-        Config.BoxFillGradientEnabled = not Config.BoxFillGradientEnabled
-        UpdateSwitch(Config.BoxFillGradientEnabled, BoxFillBg, BoxFillKnob, "Box Fill Gradient")
+    _reg("BoxFillEnabled", function()
+        Config.BoxFillEnabled = not Config.BoxFillEnabled
+        UpdateSwitch(Config.BoxFillEnabled, BoxFillBg, BoxFillKnob, "Box Fill")
     end)
     _reg("HealthbarEspEnabled", function()
         Config.HealthbarEspEnabled = not Config.HealthbarEspEnabled
@@ -27958,7 +28998,7 @@ end)()
         if ApplyEspNameFontToLabel then
             ApplyEspNameFontToLabel(infoLbl, 14)
         else
-            infoLbl.Font = Enum.Font.Code
+            infoLbl.FontFace = Font.fromName("Consolas", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
         end
     end)
 
@@ -29358,6 +30398,17 @@ pcall(function()
         pcall(function()
             if AnxiumHudStrokes_UpdateTheme then AnxiumHudStrokes_UpdateTheme() end
             if AnxiumRefreshAllGroupDividers then AnxiumRefreshAllGroupDividers() end
+            if AnxiumRebalanceAllColumns then AnxiumRebalanceAllColumns() end
+        end)
+    end)
+    task.delay(0.35, function()
+        pcall(function()
+            if AnxiumRebalanceAllColumns then AnxiumRebalanceAllColumns() end
+        end)
+    end)
+    task.delay(1.0, function()
+        pcall(function()
+            if AnxiumRebalanceAllColumns then AnxiumRebalanceAllColumns() end
         end)
     end)
 end)
